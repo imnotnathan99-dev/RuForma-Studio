@@ -129,9 +129,12 @@ impl Texture {
         for l in &mut self.layers { for k in &mut l.scale { f(k, 1.0, 128.0); } f(&mut l.opacity, 0.0, 1.0); f(&mut l.cover, 0.0, 1.0); f(&mut l.sharp, 0.0, 1.0); f(&mut l.warp, 0.0, 4.0); f(&mut l.height, -4.0, 4.0); }
         Ok(())
     }
-    /// The finished picture as a JPEG.
+    /// Default quick preview and high resolution material bake.
     pub fn draw(&self) -> Vec<u8> {
-        let n = SIZE;
+        self.bake(SIZE)
+    }
+    pub fn bake(&self, n: usize) -> Vec<u8> {
+        let n = n.clamp(128,1024);
         let base = rgb(&self.base).powf(2.2);
         let l: Vec<(&Layer, Vec3)> = self.layers.iter().map(|l| (l, rgb(&l.color).powf(2.2))).collect();
         let cpu = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
@@ -150,17 +153,17 @@ impl Texture {
         for y in 0..n { for x in 0..n {
             // Lit from the upper left, as pictures of real walls and floors usually are.
             let (dx, dy) = (at(x + 1, y) - at(x + n - 1, y), at(x, y + 1) - at(x, y + n - 1));
-            let k = (1.0 + (dx + dy) * 1.6).clamp(0.35, 1.7);
+            let k = (1.0 + (dx + dy) * (1.6 * n as f32 / 512.)).clamp(0.35, 1.7);
             let c = (rows[y * n + x].0 * k).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0;
             im.put_pixel(x as u32, y as u32, image::Rgb([c.x as u8, c.y as u8, c.z as u8]));
         } }
         let mut b = vec![];
-        let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, 88).encode_image(&im);
+        let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, 95).encode_image(&im);
         b
     }
 }
 
-pub const PRESETS: [&str; 26] = ["Brick", "Stone wall", "Cobblestone", "Concrete", "Asphalt", "Planks", "Wood", "Bark", "Grass", "Dirt", "Sand", "Snow", "Rock", "Marble", "Tiles", "Roof tiles", "Brushed metal", "Rusty metal", "Metal plates", "Fabric", "Leather", "Scales", "Fur", "Water", "Lava", "Camo"];
+pub const PRESETS: [&str; 30] = ["Carbon fiber", "Hammered copper", "Pearl enamel", "Obsidian", "Brick", "Stone wall", "Cobblestone", "Concrete", "Asphalt", "Planks", "Wood", "Bark", "Grass", "Dirt", "Sand", "Snow", "Rock", "Marble", "Tiles", "Roof tiles", "Brushed metal", "Rusty metal", "Metal plates", "Fabric", "Leather", "Scales", "Fur", "Water", "Lava", "Camo"];
 pub fn preset(name: &str) -> Option<Texture> {
     use Kind::*;
     let name = PRESETS.iter().find(|p| p.eq_ignore_ascii_case(name))?;
@@ -168,6 +171,10 @@ pub fn preset(name: &str) -> Option<Texture> {
     let l = |k: Kind, c: &str, s: [f32; 2], o: f32, cover: f32, sharp: f32, warp: f32, height: f32| Layer { kind: k, color: c.into(), scale: s, opacity: o, cover, sharp, warp, height, seed: 0 };
     let t = |base: &str, roughness: f32, metallic: f32, size: f32, layers: Vec<Layer>| Texture { base: base.into(), roughness, metallic, size, layers: layers.into_iter().enumerate().map(|(i, l)| Layer { seed: if matches!(l.kind, Bricks | BrickTone | Tiles | TileTone | Cells | Cracks) { 1 } else { i as u32 }, ..l }).collect() };
     Some(match *name {
+        "Carbon fiber" => t("#171923",0.28,0.48,0.5,vec![l(Weave,"#535863",[32.,32.],0.8,0.5,0.8,0.,0.2),l(Grain,"#949FAA",[6.,48.],0.12,0.6,0.4,0.,0.05)]),
+        "Hammered copper" => t("#BC6441",0.34,0.95,1.,vec![l(Cells,"#EEA17A",[25.,25.],0.45,0.5,0.5,0.1,0.36),l(Noise,"#5F8676",[4.,4.],0.66,0.22,0.5,0.5,0.1)]),
+        "Pearl enamel" => t("#EAE3D7",0.18,0.28,1.,vec![l(Noise,"#AEC7DE",[4.,5.],0.32,0.5,0.3,0.25,0.),l(Speckle,"#FFFFFF",[18.,18.],0.4,0.22,0.6,0.,0.08)]),
+        "Obsidian" => t("#16131D",0.14,0.32,1.6,vec![l(Veins,"#6A5E82",[6.,3.],0.55,0.19,0.8,0.7,0.08),l(Noise,"#363340",[12.,12.],0.4,0.45,0.3,0.3,0.05)]),
         "Brick" => t("#9C4A36", 0.9, 0.0, 1.6, vec![l(BrickTone, "#7A3427", [6., 12.], 0.75, 0.5, 0.2, 0., 0.), l(BrickTone, "#B96A4C", [6., 12.], 0.5, 0.25, 0.7, 0., 0.), l(Noise, "#5E2A20", [14., 14.], 0.4, 0.45, 0.1, 0., 0.2), l(Speckle, "#D39A7E", [10., 10.], 0.4, 0.15, 0.5, 0., 0.1), l(Bricks, "#B8AFA3", [6., 12.], 1.0, 0.6, 0.8, 0.12, -1.1), l(Noise, "#6E655C", [30., 30.], 0.25, 0.4, 0.1, 0., 0.25)]),
         "Stone wall" => t("#87847D", 0.92, 0.0, 2.0, vec![l(Cells, "#6A6862", [5., 7.], 0.7, 0.5, 0.2, 0.35, 0.), l(Cells, "#A19C90", [5., 7.], 0.6, 0.25, 0.6, 0.35, 0.), l(Noise, "#4F4D49", [12., 12.], 0.45, 0.45, 0.1, 0., 0.7), l(Cracks, "#3B3936", [5., 7.], 0.95, 0.5, 0.5, 0.35, -1.6), l(Noise, "#5F6B47", [5., 5.], 0.35, 0.3, 0.3, 0., 0.)]),
         "Cobblestone" => t("#7C7870", 0.85, 0.0, 2.0, vec![l(Cells, "#5F5C57", [9., 9.], 0.8, 0.5, 0.1, 0.1, 0.), l(Cells, "#9A958A", [9., 9.], 0.6, 0.3, 0.5, 0.1, 0.), l(Noise, "#4A4742", [24., 24.], 0.3, 0.4, 0.1, 0., 0.3), l(Cracks, "#2E2B27", [9., 9.], 1.0, 0.9, 0.0, 0.1, -2.2)]),
@@ -197,14 +204,14 @@ pub fn preset(name: &str) -> Option<Texture> {
     })
 }
 /// What a texture was made from, kept in its name so it can be changed later.
-pub fn tex(name: &str, t: &Texture) -> crate::scene::Tex { crate::scene::Tex { name: name.into(), bytes: t.draw(), id: crate::scene::new_id() } }
+pub fn tex(name: &str, t: &Texture) -> crate::scene::Tex { crate::scene::Tex { name: name.into(), bytes: t.bake(1024), id: crate::scene::new_id() } }
 
 #[cfg(test)]
 mod t {
     use super::*;
     #[test]
     fn every_preset_draws_and_repeats() {
-        let mut sheet = image::RgbImage::new(256 * 7, 256 * 4);
+        let mut sheet = image::RgbImage::new(256 * 7, 256 * 5);
         for (i, p) in PRESETS.iter().enumerate() {
             let mut t = preset(p).unwrap();
             t.check().unwrap();

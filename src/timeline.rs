@@ -15,6 +15,11 @@ pub struct Timeline {
     held: Option<(Snap, Vec<Held>, f32, i32)>,
     boxed: Option<(Pos2, Pos2)>,
     scrub: bool,
+    multi: bool,
+    solo: bool,
+    curves: bool,
+    expanded: bool,
+    pub rate: i32,
 }
 impl Timeline {
     pub fn delete(&mut self, ed: &mut Editor) {
@@ -54,12 +59,42 @@ impl Timeline {
         ed.seek(f as f32);
     }
 
+    // Move a selection as a unit. A collision leaves the whole operation unchanged.
+    fn retime(&mut self, ed: &mut Editor, shift: i32, scale: f32, reverse: bool) {
+        let Some(lo) = self.sel.iter().map(|s|s.1).min() else {return ed.err("Select keyframes first")};
+        let hi = self.sel.iter().map(|s|s.1).max().unwrap();
+        let mut changes = Vec::new();
+        let mut used = std::collections::HashSet::new();
+        for &(id,f) in &self.sel {
+            let offset = if reverse {hi-f} else {f-lo};
+            let to = lo as i32 + shift + (offset as f32 * scale).round() as i32;
+            if !(0..=MAX as i32).contains(&to) {return ed.err("Outside the animation range");}
+            let to = to as u32;
+            let Some(o) = ed.scene.get(id) else {return};
+            let Some(key) = o.keys.iter().find(|k|k.f==f) else {return};
+            if !used.insert((id,to)) || (o.keys.iter().any(|k|k.f==to) && !self.sel.contains(&(id,to))) {
+                return ed.err("Another key occupies that frame");
+            }
+            changes.push((id,Key {f:to,..*key}));
+        }
+        ed.play = false;
+        ed.push("Retime keyframes");
+        for o in &mut ed.scene.objects { let id=o.id; o.keys.retain(|k| !self.sel.contains(&(id,k.f))); }
+        self.sel.clear();
+        for (id,k) in changes {
+            put_key(&mut ed.scene.get_mut(id).unwrap().keys,k);
+            self.sel.push((id,k.f));
+            ed.scene.clip.length = ed.scene.clip.length.max(k.f);
+        }
+        ed.pose();
+    }
+
     pub fn show(&mut self, ctx: &Context, ed: &mut Editor, phone: bool) {
         for o in &mut ed.scene.objects { if o.rest.is_none() { o.rest = Some(Pose::of(o)); } }
         if ed.modal.is_some() { self.sel.clear(); }
         self.sel.retain(|(id, f)| ed.scene.get(*id).is_some_and(|o| o.keys.iter().any(|k| k.f == *f)));
         if ed.play { ctx.request_repaint(); }
-        let h = if phone { 142.0 } else { 196.0 };
+        let h = if self.expanded { (ctx.screen_rect().height()*0.48).clamp(150.,360.) } else if phone { 142.0 } else { 196.0 };
         TopBottomPanel::bottom("timeline").exact_height(h).frame(Frame::new().fill(BG).inner_margin(Margin { left: 8, right: 8, top: 2, bottom: 4 })).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ScrollArea::horizontal().id_salt("timeline tools").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| self.tools(ui, ed, if phone { 36.0 } else { 32.0 })));
@@ -75,6 +110,27 @@ impl Timeline {
         if icon(ui, ph::REPEAT, ed.scene.clip.looped, z, "Loop").clicked() { ed.scene.clip.looped ^= true; ed.dirty = true; }
         ui.add_space(8.0);
         if icon(ui, ph::DIAMOND, false, z, "Add keyframe").clicked() { if ed.sel.is_empty() { ed.err("Select an object to key"); } else { ed.push("Add Keyframe"); let l = ed.sel.clone(); ed.key_at(&l); } }
+        if ui.selectable_label(self.multi,"Multi").clicked() { self.multi ^= true; }
+        ui.menu_button("Timing", |ui| {
+            ui.label(format!("{} keys selected",self.sel.len()));
+            if btn(ui,"Select track keys").clicked() {
+                self.sel=ed.scene.objects.iter().filter(|o|ed.sel.contains(&o.id)).flat_map(|o|o.keys.iter().map(move |k|(o.id,k.f))).collect();
+            }
+            ui.horizontal(|ui| {
+                if btn(ui,"-1 frame").clicked() {self.retime(ed,-1,1.,false);}
+                if btn(ui,"+1 frame").clicked() {self.retime(ed,1,1.,false);}
+            });
+            for (label,k,rev) in [("Stretch 2x",2.,false),("Compress 2x",0.5,false),("Reverse poses",1.,true)] {
+                if btn(ui,label).clicked() {self.retime(ed,0,k,rev);ui.close_menu();}
+            }
+            ui.separator();
+            ui.label("Preview speed");
+            ui.horizontal(|ui| {for (n,name) in [(-2,"0.25x"),(-1,"0.5x"),(0,"1x"),(1,"2x")] {ui.selectable_value(&mut self.rate,n,name);} });
+        });
+        if ui.selectable_label(self.curves,"Curves").clicked(){self.curves ^= true;}
+        if ui.selectable_label(self.solo,"Selected").clicked(){self.solo ^= true;}
+        if btn(ui,if self.expanded {"Compact"}else{"Expand"}).clicked(){self.expanded ^= true;}
+        if btn(ui,"Fit").clicked(){self.zoom=1.;self.off=0.;}
         if icon(ui, ph::TRASH, false, z, "Delete keyframes").clicked() { self.delete(ed); }
         if icon(ui, ph::COPY, false, z, "Copy keyframes").clicked() { self.copy(ed); }
         if icon(ui, ph::CLIPBOARD_TEXT, false, z, "Paste keyframes").clicked() { self.paste(ed); }
@@ -111,6 +167,7 @@ impl Timeline {
         let len = ed.scene.clip.length as f32;
         let names = if phone { 92.0 } else { 150.0 };
         let (x0, x1) = (r.left() + names + 10.0, r.right() - 14.0);
+        if x1 <= x0 || r.height()<24.0 {return;}
         self.zoom = self.zoom.clamp(1.0, (len / 20.0).max(1.0));
         let shown = len / self.zoom;
         if ed.play && !(self.off..=self.off + shown).contains(&ed.at) { self.off = ed.at; }
@@ -134,8 +191,8 @@ impl Timeline {
             t += step;
         }
         // Rows
-        let h = if phone { 26.0 } else { 24.0 };
-        let ids: Vec<u64> = ed.scene.objects.iter().filter(|o| !o.keys.is_empty() || ed.sel.contains(&o.id)).map(|o| o.id).collect();
+        let h = if self.curves { 54.0 } else if phone { 32.0 } else { 24.0 };
+        let ids: Vec<u64> = ed.scene.objects.iter().filter(|o| (!self.solo && !o.keys.is_empty()) || ed.sel.contains(&o.id)).map(|o| o.id).collect();
         let area = Rect::from_min_max(pos2(r.left(), r.top() + 22.0), r.max);
         if ids.is_empty() { ui.painter().text(area.center(), Align2::CENTER_CENTER, "Select a part, move the playhead, then move the part", font(13.0), DIM); }
         ui.allocate_new_ui(UiBuilder::new().max_rect(area), |ui| ScrollArea::vertical().id_salt("rows").auto_shrink([false, false]).show(ui, |ui| {
@@ -143,7 +200,7 @@ impl Timeline {
             let lane = Rect::from_min_max(pos2(r.left() + names, area.top()), area.max);
             let y = |i: usize| all.top() + h * (i as f32 + 0.5);
             let s = ui.interact(lane, Id::new("lanes"), Sense::click_and_drag());
-            let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            let add = self.multi || ui.input(|i| i.modifiers.shift || i.modifiers.command);
             let hit = |ed: &Editor, q: Pos2| { let mut b: Option<(f32, (u64, u32))> = None; for (i, id) in ids.iter().enumerate() { if (y(i) - q.y).abs() > h * 0.5 { continue; } for k in &ed.scene.get(*id).unwrap().keys { let d = (x(k.f as f32) - q.x).abs(); if d < if phone { 16.0 } else { 9.0 } && b.is_none_or(|b| d < b.0) { b = Some((d, (*id, k.f))); } } } b.map(|b| b.1) };
             let row = |q: Pos2| ids.get(((q.y - all.top()) / h).floor().max(0.0) as usize).copied();
             if s.clicked() { if let Some(q) = s.interact_pointer_pos() {
@@ -199,6 +256,17 @@ impl Timeline {
                 ui.painter().with_clip_rect(left.intersect(ui.clip_rect())).text(q.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, &o.name, font(13.0), if on { Color32::WHITE } else { DIM });
                 let l = p.with_clip_rect(lane.expand2(vec2(6.0, 0.0)).intersect(ui.clip_rect()));
                 for w in o.keys.windows(2) { l.line_segment([pos2(x(w[0].f as f32), y(i)), pos2(x(w[1].f as f32), y(i))], Stroke::new(2.0, if w[0].ease == Ease::Hold { LINE } else { Color32::from_gray(64) })); }
+                if self.curves {
+                    for w in o.keys.windows(2) {
+                        let (a,b)=(x(w[0].f as f32),x(w[1].f as f32));
+                        if b<x0 || a>x1 || b-a<4. {continue;}
+                        let points=(0..=24).map(|j| {
+                            let t=j as f32/24.;
+                            pos2(a+(b-a)*t, y(i)+(0.5-w[0].ease.at(w[0].dir,t))*29.)
+                        }).collect::<Vec<_>>();
+                        l.add(Shape::line(points,Stroke::new(1.6,if on {HOT}else{DIM})));
+                    }
+                }
                 for k in &o.keys {
                     let (c, z) = (pos2(x(k.f as f32), y(i)), if phone { 7.0 } else { 6.0 });
                     let pick = self.sel.contains(&(*id, k.f));
@@ -211,5 +279,27 @@ impl Timeline {
         let c = x(ed.at);
         p.line_segment([pos2(c, r.top() + 8.0), pos2(c, r.bottom())], Stroke::new(1.5, HOT));
         p.rect_filled(Rect::from_center_size(pos2(c, r.top() + 6.0), vec2(10.0, 11.0)), 2.0, HOT);
+    }
+}
+
+#[cfg(test)]
+mod studio_tests {
+    use super::*;
+    #[test]
+    fn studio_retime_atomic() {
+        let mut s=crate::scene::Scene::default();
+        let mut o=crate::scene::Object::new("Track",Default::default());
+        let id=o.id;
+        for f in [0,10,20] {put_key(&mut o.keys,Key{f,..Default::default()});}
+        s.objects.push(o);
+        let mut ed=Editor::new(s);
+        let mut t=Timeline::default();
+        t.sel=vec![(id,0),(id,10)];
+        t.retime(&mut ed,0,2.,false);
+        assert_eq!(ed.scene.objects[0].keys[1].f,10);
+        t.retime(&mut ed,1,1.,false);
+        assert_eq!(ed.scene.objects[0].keys[1].f,11);
+        ed.undo();
+        assert_eq!(ed.scene.objects[0].keys[1].f,10);
     }
 }

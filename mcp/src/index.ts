@@ -4,7 +4,7 @@ import { GUIDES } from "./guides";
 import { DurableObject } from "cloudflare:workers";
 import { INSTRUCTIONS, TOOLS } from "./tools";
 
-interface Env { ROOMS: DurableObjectNamespace<Room> }
+interface Env { PRESENCE: DurableObjectNamespace<Presence>; CONFIG_KEY:string; ROOMS: DurableObjectNamespace<Room> }
 type Reply = { ok: boolean; text: string; image?: string };
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: any };
 
@@ -23,6 +23,11 @@ export default {
     const path = new URL(req.url).pathname;
     // Pasting this code into the dashboard leaves out its storage, and nothing works without it.
     if (!env.ROOMS) return new Response("This Worker is missing its ROOMS binding. Deploy it from the GitHub repository, which adds it for you. The steps are in mcp/README.md.\n", { status: 500 });
+    if (path === "/health") return Response.json({service:"RuForma MCP",version:1});
+    if (path === "/presence" && req.method === "POST") {
+      if (!/^[a-f0-9]{32}$/.test(req.headers.get("X-Session") || "")) return new Response(null,{status:400});
+      return env.PRESENCE.get(env.PRESENCE.idFromName("active")).fetch(req);
+    }
     const viaLink = path.match(/^\/mcp\/([^/]+)\/?$/);
     const key = viaLink ? viaLink[1] : path === "/app" ? (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "") : "";
     if (!KEY.test(key)) return new Response("Not found\n", { status: 404 });
@@ -163,3 +168,30 @@ function caller(req: Request): string {
   return hex ? new TextDecoder().decode(new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)))) : (req.headers.get("User-Agent") ?? "").slice(0, 60);
 }
 const fail = (id: Rpc["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+
+export class Presence extends DurableObject<Env> {
+  sessions = new Map<string, number>();
+  refresh = 0;
+  limit = 100;
+  notice = "";
+  async fetch(req:Request) {
+    const now = Date.now();
+    if (now >= this.refresh) {
+      this.refresh=now+120000;
+      this.ctx.waitUntil(this.config());
+    }
+    for (const [id,until] of this.sessions) if (until<=now) this.sessions.delete(id);
+    const id=req.headers.get("X-Session")!;
+    if (!this.sessions.has(id) && this.sessions.size>=10000) return new Response(null,{status:429});
+    this.sessions.set(id,now+155000);
+    return Response.json({active:this.sessions.size,busy:this.sessions.size>=this.limit,notice:this.notice},{headers:{"Cache-Control":"no-store"}});
+  }
+  async config(){
+    try{
+      const r=await fetch("https://tfcpojtkixuycgkxoxhr.supabase.co/rest/v1/ruforma_status?select=busy_at,notice&id=eq.1",{headers:{apikey:this.env.CONFIG_KEY},signal:AbortSignal.timeout(5000)});
+      if(!r.ok)return;
+      const rows=await r.json() as {busy_at:number;notice:string}[];
+      if(rows[0]){this.limit=rows[0].busy_at;this.notice=rows[0].notice;}
+    }catch{}
+  }
+}

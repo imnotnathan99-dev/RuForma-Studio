@@ -46,7 +46,29 @@ struct KeyIn { time: f32, #[serde(rename = "move")] shift: Option<Vec3>, turn: O
 type R<T> = Result<T, String>;
 
 pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
+    run_tracked(ed,tool,args,&mut vec![])
+}
+
+pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
+    // Keep recursive scripting and geometry off Android's small GL thread stack.
+    // Only CPU-side Editor state is borrowed. The caller waits before drawing again.
+    if (cfg!(target_os="android") || cfg!(test)) && matches!(tool,"script"|"build"|"look_around"|"check_model"|"blueprint") {
+        return std::thread::scope(|scope| {
+            std::thread::Builder::new().name("model-worker".into()).stack_size(16 << 20)
+                .spawn_scoped(scope, || dispatch(ed,tool,args,route))
+                .map_err(|_| "Could not start the model worker. Try a smaller build.")?
+                .join().map_err(|_| "Model processing stopped. Check get_scene before retrying.".to_owned())?
+        });
+    }
+    dispatch(ed,tool,args,route)
+}
+
+fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
+    if !ed.scene.language.permits(tool) {
+        return Err(format!("Project language is {}. Use the build tool or the selected language. Change it in AI connections.",ed.scene.language.title()));
+    }
     match tool {
+        "scenes" => Ok(Out::Text(crate::scenes::tool(ed,args)?)),
         "get_scene" => Ok(Out::Text(describe(ed))),
         "undo" => { ed.undo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
         "screenshot" => {
@@ -99,12 +121,14 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
         "redo" => { ed.redo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
         "look_around" => {
             let mut e = craft::double(ed, time(args)?);
+            e.cam.ortho=false;
             let only = match args["object"].as_str() { Some(n) => Some(find(ed, &Some(n.into()))?), None => None };
             let mut l = vec![];
             let mut names = vec![];
             if let (Some(a), Some(b)) = (vec3(args, "from")?, vec3(args, "at")?) {
                 if a.distance(b) < 1e-3 { return Err("from and at are the same place".into()); }
                 craft::aim(&mut e, a, b);
+                route.push(e.cam);
                 l.push(crate::soft::picture(&e.frame(), 960, 600)); names.push("your own view");
             } else {
                 let want: Vec<&str> = match args["views"].as_array() { Some(v) if !v.is_empty() => v.iter().filter_map(Value::as_str).take(9).collect(), _ => vec!["corner", "front", "right", "back corner", "back", "top"] };
@@ -113,6 +137,7 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
                     let v = craft::VIEWS.iter().find(|x| x.0 == v).ok_or_else(|| format!("There is no view called {v}. There are: {}", craft::VIEWS.map(|v| v.0).join(", ")))?;
                     e.cam.view(v.1, v.2); craft::settle(&mut e); craft::frame(&mut e, only);
                     craft::fit(&mut e, only, w as f32 / h as f32, &[v.1]);
+                    route.push(e.cam);
                     l.push(crate::soft::picture(&e.frame(), w, h)); names.push(v.0);
                 }
             }
@@ -131,6 +156,18 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
 
 /// Takes over what a script made, as one step to undo, and shows it.
 pub fn python_now(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
+    if cfg!(target_os="android") || cfg!(test) {
+        return std::thread::scope(|scope| {
+            std::thread::Builder::new().name("model-worker".into()).stack_size(16 << 20)
+                .spawn_scoped(scope, || apply_python(ed,m,args))
+                .map_err(|_| "Could not start the model worker.")?
+                .join().map_err(|_| "Python model processing stopped. Check get_scene before retrying.".to_owned())?
+        });
+    }
+    apply_python(ed,m,args)
+}
+
+fn apply_python(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
     let (was, at) = (ed.anim, ed.at);
     let empty = ed.scene.objects.is_empty();
     ed.leave_anim();
@@ -152,7 +189,7 @@ pub fn python_now(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done>
     if !m.steps.is_empty() { match perform(ed, &m.steps, "real step") { Ok(s) => t += &format!("\n{s}"), Err(e) => t += &format!("\nThe rest of the script stands, but a step for RuForma Studio didn't work. {e}") } }
     if moves { ed.enter_anim(); ed.seek(0.0); ed.play = true; } else if was && !ed.anim && ed.mode == Mode::Object { ed.enter_anim(); ed.seek(at); }
     if empty { ed.frame_all(); }
-    if crate::live::ON.load(std::sync::atomic::Ordering::Relaxed) { ed.reveal(&had); }
+    if !crate::files::MOBILE && crate::live::ON.load(std::sync::atomic::Ordering::Relaxed) { ed.reveal(&had); }
     ed.along = None;
     if let Some(s) = m.thing.as_deref().and_then(|n| craft::compare(ed, n).ok()) { t += &format!("\n{s}"); }
     ed.say("AI changed the scene");
@@ -162,11 +199,16 @@ pub fn python_now(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done>
 /// What was just made, seen from two sides and checked, so an AI needn't ask for either.
 fn glance(ed: &mut Editor, args: &Value, t: String) -> R<Out> {
     if args["look"] == false || ed.scene.objects.is_empty() { return Ok(Out::Text(t)); }
+    if crate::files::MOBILE && (!crate::live::ON.load(std::sync::atomic::Ordering::Relaxed)
+        || ed.scene.objects.len() > 300 || ed.scene.objects.iter().map(|o|o.mesh.faces.len()).sum::<usize>() > 80_000) {
+        return Ok(Out::Text(format!("{t}\nAutomatic preview skipped on mobile. Use look_around for a separate view.")));
+    }
     let mut e = craft::double(ed, if ed.scene.objects.iter().any(|o| o.fx.is_some()) { Some(0.6) } else { None });
     let l: Vec<_> = [craft::VIEWS[4], craft::VIEWS[1]].iter().map(|v| { e.cam.view(v.1, if v.0 == "corner" { 0.32 } else { v.2 }); craft::settle(&mut e); craft::frame(&mut e, None); craft::fit(&mut e, None, 1.2, &[v.1]); crate::soft::picture_at(&e.frame(), 600, 500, false) }).collect();
     let c = craft::check(ed, 1.5);
     let mut bad: Vec<String> = c["floating"].as_array().into_iter().flatten().take(8).map(|f| format!("{} floats{}", f["objects"].as_array().map(|o| o.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default(), if f["gap"].is_number() { format!(", {} from {}", f["gap"], f["nearest"].as_str().unwrap_or("")) } else { String::new() })).collect();
     bad.extend(c["problems"].as_array().into_iter().flatten().take(8).map(|p| format!("{} {}", p["object"].as_str().unwrap_or(""), p["problem"].as_str().unwrap_or(""))));
+    if c["complete"]==false {bad.insert(0,"Partial check. Connectivity is unverified. Run check_model before editing parts".to_owned());}
     let bad = if bad.is_empty() { "No floating parts or holes.".into() } else { format!("Check: {}.", bad.join("; ")) };
     Ok(Out::Pic(format!("{t}\n{bad}\nThe picture shows the whole scene now from the corner and the right."), jpeg_of(&craft::sheet(&l, 2), 1210)?))
 }
@@ -344,6 +386,9 @@ pub fn film(mut e: Editor, s: Shoot) -> R<Done> {
             let from = if r > 1e-3 && s > 1e-3 { let (p, q) = (u.y.atan2(u.x), v.y.atan2(v.x)); let mut d = q - p; let t = std::f32::consts::TAU; d -= (d / t).round() * t; let (g, r) = (p + d * k, r + (s - r) * k); Vec3::new(g.cos() * r, g.sin() * r, u.z + (v.z - u.z) * k) } else { u.lerp(v, k) };
             craft::aim(&mut e, at + from, at); }
         if s.orbit != 0.0 { let d = e.cam.dist; let at = e.cam.target; e.cam = turn; let (y, p) = (turn.yaw + (s.orbit * i as f32 / n as f32).to_radians(), turn.pitch); e.cam.view(y, p); craft::settle(&mut e); e.cam.dist = d; e.cam.target = at; }
+        if s.cam.is_none() && s.orbit==0.0 && s.chase.is_none() {
+            crate::scenes::sample(&mut e.cam,&e.scene.shots,(s.from+t)*crate::anim::FPS);
+        }
         let still = e.cam;
         e.cam.target += gone;
         let p = crate::soft::picture_at(&e.frame(), s.size.0, s.size.1, false);
@@ -593,6 +638,13 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             put(ed, "Text", m, None, &s)
         }
         "mesh" => {
+            if let Some(text) = s.text.as_deref().filter(|_|s.vertices.is_empty() && s.faces.is_empty()) {
+                if text.len()>2_000_000 {return Err("Import larger geometry from a GLB".into());}
+                let mut objects=crate::io::buffer_geometry(text.as_bytes(),"Mesh")?;
+                let mesh=Arc::unwrap_or_clone(objects.remove(0).mesh);
+                if mesh.pos.len()>100_000 {return Err("Use at most 100,000 vertices per build step".into());}
+                return put(ed,"Mesh",mesh,None,&s);
+            }
             let n = s.vertices.len();
             if n < 3 || n > 100_000 || s.faces.is_empty() || s.faces.len() > 200_000 { return Err("a mesh needs 3 to 100,000 vertices and 1 to 200,000 faces".into()); }
             let mut m = Mesh::default();
@@ -983,11 +1035,11 @@ fn describe(ed: &Editor) -> String {
         more(o, json!({
             "name": o.name, "position": r(o.pos + o.quat() * ((a + b) * 0.5 * o.scale)), "rotation": r(o.rot * (180.0 / std::f32::consts::PI)), "size": r((b - a) * o.scale.abs()),
             "color": hex([c[0], c[1], c[2]]), "texture": o.mats.first().and_then(|m| m.tex.as_ref()).map(|t| &t.name),
-            "shape": o.prim.map(|p| format!("{p:?}")), "modifiers": o.mods.iter().map(|m| &m.m).collect::<Vec<_>>(), "faces": o.mesh.faces.len(), "visible": o.visible, "selected": ed.sel.contains(&o.id), "has_bones": o.skin.is_some(),
+            "shape": o.prim.map(|p| format!("{p:?}")), "modifiers": o.mods.iter().map(|m| &m.m).collect::<Vec<_>>(), "triangles":o.mesh.tri_count(), "faces": o.mesh.faces.len(), "visible": o.visible, "selected": ed.sel.contains(&o.id), "has_bones": o.skin.is_some(),
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "project_language":scene.language.title(), "tool_guidance":"Python uses python (bpy, real, mathutils subset). Rhai uses script. Auto accepts both. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

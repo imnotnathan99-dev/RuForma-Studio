@@ -5,6 +5,35 @@ final class Core {
     static { System.loadLibrary("real"); }
     static native void init(Object context, String settings, String projects, String scratch);
     static native void start();
+    static volatile android.content.Context app;
+    static native boolean interpret(String folder);
+
+    // Runs on the Rust client thread. Binder carries only a private path.
+    static boolean runPython(String folder) {
+        android.content.Context context=app;
+        if(context==null) return false;
+        java.util.concurrent.ArrayBlockingQueue<android.os.IBinder> ready=new java.util.concurrent.ArrayBlockingQueue<>(1);
+        android.content.ServiceConnection connection=new android.content.ServiceConnection(){
+            public void onServiceConnected(android.content.ComponentName n,android.os.IBinder b){ ready.offer(b); }
+            public void onServiceDisconnected(android.content.ComponentName n){}
+        };
+        boolean bound=false;
+        try {
+            bound=context.bindService(new android.content.Intent(context,PythonService.class),connection,android.content.Context.BIND_AUTO_CREATE);
+            if(!bound) return false;
+            android.os.IBinder remote=ready.poll(12,java.util.concurrent.TimeUnit.SECONDS);
+            if(remote==null) return false;
+            android.os.Parcel in=android.os.Parcel.obtain(), out=android.os.Parcel.obtain();
+            try {
+                in.writeInterfaceToken("app.real.studio.Python");
+                in.writeString(folder);
+                if(!remote.transact(android.os.IBinder.FIRST_CALL_TRANSACTION,in,out,0)) return false;
+                out.readException();
+                return out.readInt()==1;
+            } finally {in.recycle(); out.recycle();}
+        } catch(Exception stopped) {return false;}
+        finally { if(bound) context.unbindService(connection); }
+    }
     static native void resize(float w, float h, float scale, float left, float top, float right, float bottom);
     static native void touch(int phase, int id, float x, float y);
     static native void text(String s);

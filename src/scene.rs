@@ -86,8 +86,19 @@ impl Object {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Language { #[default] Auto, Python, Rhai }
+impl Language {
+    pub fn title(self)->&'static str {match self { Self::Auto=>"Auto",Self::Python=>"Python",Self::Rhai=>"Rhai" }}
+    pub fn permits(self,tool:&str)->bool {
+        !matches!((self,tool),(Self::Rhai,"python")|(Self::Python,"script"))
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 pub struct Scene {
+    #[serde(default)] pub language:Language,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub shots:Vec<crate::scenes::Shot>,
     pub objects: Vec<Object>, #[serde(default)] pub sky: crate::light::Sky, #[serde(default)] pub clip: crate::anim::Clip,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub sounds: Vec<Arc<crate::sfx::Sound>>,
     /// Recordings the sounds use that RuForma Studio doesn't come with.

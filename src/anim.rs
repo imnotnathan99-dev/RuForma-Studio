@@ -103,7 +103,7 @@ fn key_for(s: &Scene, o: &Object, at: &HashMap<u64, Pose>) -> Key {
 }
 
 impl Scene {
-    pub fn animated(&self) -> bool { self.objects.iter().any(|o| !o.keys.is_empty()) }
+    pub fn animated(&self) -> bool { !self.shots.is_empty() || self.objects.iter().any(|o| !o.keys.is_empty()) }
     /// The scene with nothing posed, for saving and exporting.
     pub fn resting(&self) -> Scene { let mut s = self.clone(); s.unpose(); s }
     pub fn unpose(&mut self) { for o in &mut self.objects { if let Some(r) = o.rest.take() { r.put(o); } } }

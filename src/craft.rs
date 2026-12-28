@@ -274,6 +274,12 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
             if gap(&pieces[a], &pieces[b], near) <= near { u.union(a as u32, b as u32); }
         }
     }
+    // An unfinished pair scan cannot determine connectivity. Do not report
+    // unvisited pieces as detached or claim that the model passed.
+    if partly {
+        return json!({"complete":false,"summary":"Partial check. Connectivity is unverified. Use check_model before editing parts.",
+          "floating":[],"problems":wrong,"triangles":tris,"objects":list.len(),"size":r(size.1-size.0)});
+    }
     let ground = u.find(n as u32);
     let mut groups: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
     for i in 0..n { groups.entry(u.find(i as u32)).or_default().push(i); }
@@ -297,9 +303,9 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
     }
     let clean = count == 0 && wrong.is_empty();
     json!({
-        "summary": if clean { format!("Clean: all {n} pieces are connected, with no holes.") } else { format!("{count} floating group{} and {} mesh problem{}. Fix them and check again.", if count == 1 { "" } else { "s" }, wrong.len(), if wrong.len() == 1 { "" } else { "s" }) },
+        "complete":true, "summary": if clean { format!("Clean: all {n} pieces are connected, with no holes.") } else { format!("{count} floating group{} and {} mesh problem{}. Fix them and check again.", if count == 1 { "" } else { "s" }, wrong.len(), if wrong.len() == 1 { "" } else { "s" }) },
         "floating": float, "problems": wrong, "triangles": tris, "objects": list.len(), "size": r(size.1 - size.0),
-        "note": if partly { "The scene is very big, so not every pair of parts was compared." } else if !held { "Nothing reaches the floor at z = 0, so parts were compared with the biggest group." } else { "Things meant to fly, such as birds or planets, are fine to leave floating." },
+        "note": if !held { "Nothing reaches the floor at z = 0, so parts were compared with the biggest group." } else { "Things meant to fly, such as birds or planets, are fine to leave floating." },
     })
 }
 
@@ -490,6 +496,16 @@ mod t {
         for bad in ["loop {}", "let a = []; loop { a.push(a); }", "import \"x\" as y;", "eval(\"1\")", "step(1)", "step(#{ a: 1.0 / 0.0 })", "fn f() { f() } f()", "let s = \"a\"; loop { s += s; }"] { let t = std::time::Instant::now(); assert!(script(bad, &json!({})).is_err(), "{bad}"); assert!(t.elapsed().as_secs() < 8, "{bad}"); }
     }
     fn cube(n: &str, at: Vec3, size: Vec3) -> Object { let mut o = Object::new(n, crate::prims::build(crate::prims::Prim::Cube, &crate::prims::Prim::Cube.defaults())); let (a, b) = o.mesh.bounds(); o.scale = size / (b - a); o.pos = at; o }
+    #[test]
+    fn studio_partial_check(){
+        let mut scene=Scene::default();
+        scene.objects=vec![cube("Base",Vec3::Z*0.5,Vec3::ONE),cube("Top",Vec3::Z*1.5,Vec3::ONE)];
+        let e=Editor::new(scene);
+        let partial=check(&e,-1.);
+        assert_eq!(partial["complete"],false);
+        assert_eq!(partial["floating"],json!([]));
+        assert_eq!(check(&e,8.)["complete"],true);
+    }
     #[test]
     fn finds_what_floats() {
         let mut s = Scene::default();

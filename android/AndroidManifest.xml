@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.real.studio" android:versionCode="15" android:versionName="1.0.13">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.real.studio" android:versionCode="27" android:versionName="1.0.25">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -19,6 +19,7 @@
             </intent-filter>
         </activity>
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <service android:name=".PythonService" android:exported="false" android:process=":python" />
         <service android:name=".Stay" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Lets an AI the user connected keep building their 3D model" />
         </service>

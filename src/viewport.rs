@@ -11,12 +11,18 @@ fn e(p: V2, r: Rect) -> Pos2 { pos2(p.x + r.left(), p.y + r.top()) }
 
 #[derive(Default)]
 pub struct View {
+    pub guests: crate::visitors::Guests,
     pub mouse: V2,
     pub size: V2,
     drag: Drag,
     stick: V2,
+    pad: Option<(Pos2, f32)>,
+    thumb: Option<u64>,
     lift: f32,
     vel: V3,
+    pub orbit_mode: bool,
+    pub speed_step: i32,
+    spin: V2,
     a: V2,
     b: V2,
     measure: Option<(V3, V3)>,
@@ -29,6 +35,29 @@ pub struct View {
 enum Drag { #[default] None, Orbit, Pan, Look, Box, Line, Measure, Sculpt }
 
 impl View {
+    pub fn stop_pad(&mut self) {
+        self.thumb = None;
+        self.stick = V2::ZERO;
+        self.vel = V3::ZERO; self.spin = V2::ZERO;
+    }
+
+    // Keep the movement thumb out of egui's primary pointer and pinch recognizer.
+    #[cfg(any(target_os="android",target_os="ios"))]
+    pub fn pad_event(&mut self, id: u64, phase: TouchPhase, p: Pos2) -> bool {
+        let Some((center, radius)) = self.pad else { return false; };
+        if phase == TouchPhase::Start && self.thumb.is_none() && p.distance(center) <= radius + 6.0 {
+            self.thumb = Some(id);
+        }
+        if self.thumb != Some(id) { return false; }
+        if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+            self.stop_pad();
+        } else {
+            let delta = p - center;
+            let strength = ((delta.length() - 4.0) / (radius * 0.68)).clamp(0.0, 1.0);
+            self.stick = V2::new(delta.x,delta.y).normalize_or_zero() * strength;
+        }
+        true
+    }
     pub fn show(&mut self, ui: &mut Ui, ed: &mut Editor, rd: &Option<Arc<Mutex<Renderer>>>, panel_keys: bool) -> Option<C> {
         let r = ui.available_rect_before_wrap();
         let id = Id::new("view3d");
@@ -39,11 +68,14 @@ impl View {
         let mut act = None;
         ui.painter().rect_filled(r, 0.0, BG);
 
+        if self.no_stick && self.pad.take().is_some() { self.stop_pad(); }
         self.input(ui, ed, &resp, r, dt, panel_keys);
         if ed.cam.tick(dt) { ui.ctx().request_repaint(); }
 
         if let Some(rd) = rd {
-            let f = ed.frame();
+            if !ed.scene.sky.plain { ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)); }
+            let mut f = ed.frame();
+            self.guests.draw(&mut f,ui.ctx(),ed.now,r,dt);
             let rd = rd.clone();
             ui.painter().add(egui::PaintCallback { rect: r, callback: Arc::new(egui_glow::CallbackFn::new(move |info, p| {
                 let v = info.viewport_in_pixels();
@@ -51,6 +83,7 @@ impl View {
             })) });
         }
         self.flare(ui, ed, r);
+        self.guests.labels(ui.painter(),r);
         self.overlays(ui, ed, &resp, r);
         act = act.or(self.hud(ui, ed, r, dt));
         act
@@ -58,8 +91,8 @@ impl View {
 
     /// Glare and lens reflections while the sun is in view and nothing stands in front of it.
     fn flare(&self, ui: &Ui, ed: &mut Editor, r: Rect) {
-        let sky = ed.scene.sky;
-        if ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
+        let sky = crate::light::Sky::default();
+        if ed.scene.sky.plain || ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
         let Some(s) = ed.cam.project(ed.cam.eye() + sky.day().dir * 1000.0, self.size) else { return };
         if s.x < 0.0 || s.y < 0.0 || s.x > self.size.x || s.y > self.size.y || ed.pick_obj(s, self.size).is_some() { return; }
         let p = ui.painter().with_clip_rect(r);
@@ -106,12 +139,20 @@ impl View {
         let press = ui.input(|i| i.pointer.press_origin()).map(|p| g(p, r)).unwrap_or(m);
         let delta = { let d = resp.drag_delta(); V2::new(d.x, d.y) };
 
+        let speed = 2f32.powi(self.speed_step);
+        if ui.input(|i| i.pointer.any_pressed()) || ed.modal.is_some() { self.spin = V2::ZERO; }
+        if self.touch && !ui.input(|i| i.pointer.any_down()) && self.spin.length() > 0.05 {
+            self.spin *= (-dt * 8.).exp();
+            if self.orbit_mode { ed.cam.orbit(self.spin*dt*1.333); }
+            else { ed.cam.look(self.spin*dt); ed.cam.above_floor(); }
+            ui.ctx().request_repaint();
+        }
         // Fingers and trackpads
         if resp.hovered() || resp.dragged() {
             if let Some(t) = ui.input(|i| i.multi_touch()) {
                 self.drag = Drag::Pan;
-                ed.cam.zoom(1.0 / t.zoom_delta.max(0.01));
-                ed.cam.pan(V2::new(t.translation_delta.x, t.translation_delta.y), size.y);
+                self.spin = V2::ZERO;
+                ed.cam.gesture(t.zoom_delta.clamp(0.7,1.43), V2::new(t.translation_delta.x, t.translation_delta.y), speed, self.orbit_mode);
                 if ed.modal.is_some() { ed.cancel(); }
                 return;
             }
@@ -167,8 +208,10 @@ impl View {
             ui.ctx().request_repaint();
             want = V3::ZERO;
         }
-        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * 8.0).exp());
-        if self.vel.length() > 0.004 { ed.cam.fly(self.vel, dt); ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
+        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * if self.touch { 8.0 } else { 8.0 }).exp());
+        if self.vel.length() > 0.004 { if self.thumb.is_some() && !ed.cam.ortho {
+            ed.cam.fly_touch(self.vel * speed, dt);
+        } else { ed.cam.fly(self.vel, dt); } ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
 
         // The view widens with speed and draws back in on stopping.
         let wide = self.vel.length().min(1.0) * 0.10;
@@ -189,11 +232,16 @@ impl View {
             self.a = press;
             self.b = press;
             if self.drag == Drag::Sculpt {} else if b(PointerButton::Middle) { self.drag = if md.shift { Drag::Pan } else { Drag::Orbit } } else if b(PointerButton::Secondary) { self.drag = Drag::Look } else if md.alt { self.drag = if md.shift { Drag::Pan } else { Drag::Orbit } } else if let Some((k, c)) = self.gizmo(ed, press) { ed.begin(k, c, press, true); return; } else {
-                self.drag = match ed.tool { Tool::Box => Drag::Box, Tool::Knife => Drag::Line, Tool::Measure => Drag::Measure, _ if md.shift => Drag::Pan, _ => Drag::Orbit };
+                self.drag = match ed.tool { Tool::Box => Drag::Box, Tool::Knife => Drag::Line, Tool::Measure => Drag::Measure, _ if md.shift => Drag::Pan, _ if self.touch && !self.orbit_mode && !ed.cam.ortho => Drag::Look, _ => Drag::Orbit };
             }
         }
         if resp.dragged() {
             match self.drag {
+                Drag::Orbit | Drag::Look if self.touch => {
+                    self.spin = self.spin.lerp((delta/dt.max(0.008)).clamp_length_max(900.),0.6);
+                    if self.drag == Drag::Orbit { ed.cam.orbit(delta * 1.333); }
+                    else { ed.cam.look(delta); ed.cam.above_floor(); }
+                }
                 Drag::Orbit => ed.cam.orbit(delta),
                 Drag::Pan => ed.cam.pan(delta, size.y),
                 Drag::Look => ed.cam.look(delta),
@@ -226,7 +274,7 @@ impl View {
             }
         }
         if resp.double_clicked() && ed.mode == Mode::Edit && ed.tool != Tool::Cursor { ed.click_edit(m, size, md.shift, true); }
-        if resp.double_clicked() && ed.mode == Mode::Object && ed.sel.len() == 1 && ed.tool != Tool::Cursor { ed.set_mode(Mode::Edit); }
+        if resp.double_clicked() && ed.mode == Mode::Object && ed.sel.len() == 1 && ed.tool != Tool::Cursor { if self.touch { self.spin = V2::ZERO; ed.frame_sel(); } else { ed.set_mode(Mode::Edit); } }
     }
 
     /// Gizmo handle under a point.
@@ -276,7 +324,7 @@ impl View {
         // Where a part turns, and what it follows.
         if ed.anim { for o in ed.scene.objects.iter().filter(|o| ed.sel.contains(&o.id)) { if let (Some(a), Some(b)) = (o.attach.and_then(|i| ed.scene.get(i)).and_then(|x| ed.cam.project(crate::anim::joint_at(x), s)), ed.cam.project(crate::anim::joint_at(o), s)) { p.add(Shape::dashed_line(&[e(a, r), e(b, r)], Stroke::new(1.5, HOT), 6.0, 4.0)); } } }
         // 3D cursor
-        if let Some(c) = ed.cam.project(ed.cursor, s) { if ed.cursor != V3::ZERO || ed.tool == Tool::Cursor { let c = e(c, r); p.circle_stroke(c, 8.0, Stroke::new(1.5, Color32::WHITE)); for d in [vec2(1., 0.), vec2(-1., 0.), vec2(0., 1.), vec2(0., -1.)] { p.line_segment([c + d * 5.0, c + d * 13.0], Stroke::new(1.0, DIM)); } } }
+        if let Some(c) = ed.cam.project(ed.cursor, s) { if ed.tool == Tool::Cursor { let c = e(c, r); p.circle_stroke(c, 8.0, Stroke::new(1.5, Color32::WHITE)); for d in [vec2(1., 0.), vec2(-1., 0.), vec2(0., 1.), vec2(0., -1.)] { p.line_segment([c + d * 5.0, c + d * 13.0], Stroke::new(1.0, DIM)); } } }
         let modal = ed.modal.as_ref().and_then(|m| if let ModalKind::Xform { con, pivot, k, .. } = &m.kind { Some((*con, *pivot, *k)) } else { None });
         if let Some((con, piv, k)) = modal {
             let b = ed.basis();
@@ -373,8 +421,9 @@ impl View {
             let rad: f32 = if r.height() < 260.0 { 40.0 } else { 56.0 };
             let (q, s) = ui.allocate_exact_size(vec2(rad * 2.0 + 4.0, rad * 2.0 + 4.0), Sense::click_and_drag());
             let c = q.center();
-            let held = s.is_pointer_button_down_on() || s.dragged();
-            if held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
+            self.pad = Some((c, rad));
+            let held = self.thumb.is_some() || s.is_pointer_button_down_on() || s.dragged();
+            if self.thumb.is_none() && held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else if self.thumb.is_none() { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
             if self.stick != V2::ZERO { ctx.request_repaint(); }
             let p = ui.painter();
             p.circle_stroke(c, rad, Stroke::new(2.0, Color32::from_white_alpha(210)));
@@ -439,14 +488,14 @@ impl View {
         let mut act = None;
         let body = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            let size = if flat { vec2(56.0, 50.0) } else { vec2(60.0, 50.0) };
-            if phone && ed.mode == Mode::Edit { for (m, g, t) in [(ops::SelMode::Vert, ph::DOT_OUTLINE, "Points"), (ops::SelMode::Edge, ph::LINE_SEGMENT, "Edges"), (ops::SelMode::Face, ph::CUBE_FOCUS, "Faces")] { if tool(ui, g, t, ed.smode == m, size, t).clicked() { ed.set_smode(m); } } ui.separator(); }
+            let size = if tall {Vec2::splat(40.0)} else if flat { vec2(56.0, 50.0) } else { vec2(60.0, 50.0) };
+            if phone && ed.mode == Mode::Edit { for (m, g, t) in [(ops::SelMode::Vert, ph::DOT_OUTLINE, "Points"), (ops::SelMode::Edge, ph::LINE_SEGMENT, "Edges"), (ops::SelMode::Face, ph::CUBE_FOCUS, "Faces")] { if tool(ui, g, if tall {""} else {t}, ed.smode == m, size, t).clicked() { ed.set_smode(m); } } ui.separator(); }
             for (a, g, t) in l {
                 if let A::Gap = a { ui.separator(); continue; }
                 let on = match a { A::B(b) => ed.brush == b, A::T(t) => ed.tool == t, _ => false };
                 // The short name is the first word or two of the tip.
                 let name = match a { A::T(Tool::Cursor) => "Cursor", A::T(Tool::Box) => "Box", A::T(Tool::LoopCut) => "Loop cut", _ => t.split([':', '(', '.']).next().unwrap().trim().trim_end_matches(" faces") };
-                if tool(ui, g, name, on, size, t).clicked() { match a { A::B(b) => ed.brush = b, A::T(t) => ed.tool = t, A::C(c) => act = Some(c), A::Gap => {} } }
+                if tool(ui, g, if tall {""} else {name}, on, size, t).clicked() { match a { A::B(b) => ed.brush = b, A::T(t) => ed.tool = t, A::C(c) => act = Some(c), A::Gap => {} } }
             }
         };
         let hide = scroll_area::ScrollBarVisibility::AlwaysHidden;

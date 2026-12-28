@@ -90,12 +90,12 @@ const step = {
         "light: a lamp or spotlight. Give object to change an existing one. lighting: the sun, time of day, shadows and baseplate.",
     },
     object: str("The object to act on, by name. Needed by every op that changes an existing object."),
-    name: str("Name for the new object, or a new name when editing."),
+    name: str("Name for the new object, or a new name when editing. Use paths like Car/Body/Hood to organize nested Roblox models."),
     shape: { type: "string", enum: ["Cube", "UvSphere", "IcoSphere", "Cylinder", "Cone", "Torus", "Plane", "Circle", "Grid", "Wedge", "CornerWedge", "Pyramid", "Tube", "Capsule", "Stairs", "Arch", "Gear", "Path"], description: "For add." },
     segments: { type: "integer", description: "Roundness for add, lathe and pipe, or the number of steps, teeth or cells." },
     rings: { type: "integer", description: "For add: second detail setting on spheres, toruses and grids." },
     inner: num("For add: inner radius of a Tube, Torus, Arch or Gear, or top radius of a Cone, from 0 to 0.98."),
-    text: str("For text: what it says."),
+    text: str("For text: what it says. For mesh on RuForma 1.0.19+, pass a serialized Three.js BufferGeometry JSON string instead of vertices and faces (Y up)."),
     vertices: { type: "array", items: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 }, description: "For mesh: the points. For pipe, sweep, along and follow: the path, through every point given." },
     points: { type: "array", items: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 }, description: "For outline: corners [x, y] in order, never crossing itself. It lies flat and gets thicker upward, so use rotation to stand it up. For lathe: [radius, height] pairs from one end to the other. For sweep: the cross section, [right, up] from the path." },
     radius: num("For pipe."),
@@ -197,6 +197,81 @@ const nameOf = (d: string) => str(d);
 
 export const TOOLS = [
   {
+    "name": "scenes",
+    "title": "Camera scenes",
+    "description": "RuForma Studio 1.0.23+. List, set, play or clear the saved camera sequence. Use list before editing. Set replaces all shots in one undo step. Frame numbers at 60 fps, Z up. Move smoothly to the next shot unless cut is true. After set, use record_video with orbit 0 and no explicit camera to film the sequence.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "set",
+            "play",
+            "clear"
+          ]
+        },
+        "shots": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "frame",
+              "eye",
+              "target",
+              "fov"
+            ],
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7200
+              },
+              "eye": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "target": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "fov": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 110
+              },
+              "cut": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 40
+              }
+            }
+          }
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     name: "get_scene",
     title: "Read the scene",
     description: "List every object in the open RuForma Studio project with its name, position, rotation, size, color, modifiers and face count.",
@@ -257,7 +332,7 @@ export const TOOLS = [
   {
     name: "screenshot",
     title: "See the 3D view",
-    description: "Take a picture of the 3D view. Choosing a view other than current moves the user's camera and frames the whole scene. Give time to freeze animations and particle effects at that moment.",
+    description: "Take a picture of the 3D view. On RuForma 1.0.20+, a named view moves your floating camera cube and leaves the user's camera in place. Give time to freeze animations and particle effects at that moment.",
     inputSchema: { type: "object", properties: { view: { type: "string", enum: ["current", "corner", "front", "back", "left", "right", "top"], default: "current" }, time: num("Seconds into the animation or effects, such as 0.3 for the peak of an explosion. Pauses them there.") }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

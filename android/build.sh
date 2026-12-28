@@ -28,6 +28,7 @@ javac -nowarn -source 11 -target 11 -classpath "$ANDROID_JAR" -d "$out/classes" 
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
 cp "$out/dex/classes.dex" "$out/stage/"; (cd "$out/stage" && zip -qr "$out/raw.apk" classes.dex lib)
 "$BUILD_TOOLS/zipalign" -f -p 4 "$out/raw.apk" "$out/aligned.apk"
+if [ "${UNSIGNED_ONLY:-0}" = 1 ]; then exit 0; fi
 if [ -z "${KEYSTORE:-}" ]; then
   KEYSTORE=$out/debug.keystore; KEYSTORE_PASS=android
   [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android -alias real -dname "CN=RuForma Studio debug" -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1

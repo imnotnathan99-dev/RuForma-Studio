@@ -9,6 +9,8 @@ struct Job { id: Option<String>, rx: Receiver<Result<Done, String>>, at: Instant
 #[derive(Default)]
 pub struct Media {
     jobs: Vec<Job>,
+    pub applied: bool,
+    pub python_pending: bool,
     /// The last film's answer, for an AI that had to come back for it.
     late: Option<Result<(String, Option<String>), String>>,
     film: Option<(Vec<u8>, Arc<Ref>)>,
@@ -46,11 +48,15 @@ impl Media {
     }
     /// Takes in finished work. Answers what it can, and says so when something takes long.
     pub fn poll(&mut self, ctx: &Context, ed: &mut Editor) -> Vec<Say> {
+        self.applied = false;
         let mut say = vec![];
         for f in std::iter::from_fn(|| files::take(Pick::Reference)) { let n = f.file_name().unwrap_or_default().to_string_lossy().to_string(); ed.say(format!("Opening {n}")); self.reference(ctx, None, n, move || std::fs::read(&f).map_err(|e| e.to_string())); }
         for j in std::mem::take(&mut self.jobs) {
-            let r = match j.rx.try_recv() { Ok(r) => r, Err(TryRecvError::Disconnected) => Err("Something went wrong while working on that".into()), Err(TryRecvError::Empty) => { let mut j = j; if j.at.elapsed().as_secs() >= 40 { if let Some(id) = j.id.take() { say.push((id, true, if j.film { "Still filming. Call record_video with check set to true in about 20 seconds to see it." } else { "Still working on it. Look again in a moment, with get_scene for a sound or see_reference for a picture." }.into(), None)); } } self.jobs.push(j); continue; } };
+            let r = match j.rx.try_recv() { Ok(r) => r, Err(TryRecvError::Disconnected) => Err("Something went wrong while working on that".into()), Err(TryRecvError::Empty) => { let mut j = j; if j.at.elapsed().as_secs() >= 40 { if let Some(id) = j.id.take() { say.push((id, true, if j.film && self.python_pending { "Python is still building. Check get_scene before sending more changes." } else if j.film { "Still filming. Call record_video with check set to true in about 20 seconds to see it." } else { "Still working on it. Look again in a moment, with get_scene for a sound or see_reference for a picture." }.into(), None)); } } self.jobs.push(j); continue; } };
+            let changes = matches!(&r, Ok(Done { what: Made::Scene(..) | Made::Sound(..) | Made::Reference(..), .. }));
+            if j.film && self.python_pending { self.python_pending = false; }
             let r = r.and_then(|d| match d.what { Made::Sound(a, c) => agent::sound_now(ed, &a, &c).map(|t| { if j.id.is_none() { ed.say("Sound added"); } Done { text: t, image: None, what: Made::Text } }), Made::Scene(m, a) => agent::python_now(ed, &m, &a), w => Ok(Done { what: w, ..d }) });
+            self.applied |= changes && r.is_ok();
             if r.is_err() { ed.live.stop(); }
             match r {
                 Ok(d) => {

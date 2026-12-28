@@ -5,7 +5,7 @@ use glam::{Mat3, Mat4, Vec2, Vec3, Vec4, Vec4Swizzles};
 use std::{collections::HashMap, ops::Range};
 
 const N: usize = 9; // numbers per corner in `Geo::tri`
-const SUN: usize = 1536;
+const SUN: usize = if crate::files::MOBILE { 768 } else { 1536 };
 fn step(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 fn show(c: Vec3) -> Vec3 { c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) }
 
@@ -189,12 +189,12 @@ fn smooth(p: &[Vec3], w: usize, h: usize) -> Vec<Vec3> {
 
 /// Split the rows of a picture among the processor's cores.
 fn split<T: Send>(rows: usize, f: impl Fn(Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let n = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
+    let n = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, if crate::files::MOBILE { 3 } else { 8 });
     std::thread::scope(|s| { let l: Vec<_> = (0..n).map(|i| { let f = &f; s.spawn(move || f(rows * i / n..rows * (i + 1) / n)) }).collect(); l.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect() })
 }
 fn mat(o: &DrawObj, i: u16) -> Material { o.mats.get(i as usize).or(o.mats.last()).cloned().unwrap_or_default() }
 
-pub fn picture(f: &Frame, w: usize, h: usize) -> egui::ColorImage { picture_at(f, w, h, true) }
+pub fn picture(f: &Frame, w: usize, h: usize) -> egui::ColorImage { picture_at(f, w, h, !crate::files::MOBILE) }
 /// Pictures opened for drawing, kept while they are in use.
 static OPEN: std::sync::Mutex<Vec<(u64, Option<std::sync::Arc<image::RgbaImage>>)>> = std::sync::Mutex::new(vec![]);
 /// `fine` smooths edges by drawing at twice the size. Without it, a cheaper pass softens only the steps.
@@ -245,6 +245,7 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
             let (o, d) = f.cam.ray(Vec2::new(x as f32 + 0.5, y as f32 + 0.5), Vec2::new(bw as f32, bh as f32));
             let s = d.dot(day.dir).max(0.0);
             let (mut c, mut z) = (l.sky(d) + day.sun * (s.powf(900.0) * 4.0 + s.powf(24.0) * 0.12), 1.0);
+            if f.sky.plain { c = Vec3::splat(0.36); }
             let t = -o.z / d.z;
             let p = o + d * t;
             if f.sky.base && t > 0.0 && p.x.abs() < PLATE && p.y.abs() < PLATE {
@@ -255,7 +256,7 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
                     let k = odd + (0.5 - odd) * step(0.3, 1.0, f.cam.px(p, bh as f32) / d.z.abs().max(1e-3) / 2.0);
                     let g = Vec3::splat(0.235 + 0.165 * k) * (l.amb(Vec3::Z) + day.sun * day.dir.z.max(0.0) * l.shade(p, Vec3::Z) + l.lamps(p, Vec3::Z));
                     let e = (p - eye).length() / fog;
-                    (c, z) = (g.lerp(day.low, 1.0 - (-e * e).exp()), q.z / q.w);
+                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z)) } else { g.lerp(day.low, 1.0 - (-e * e).exp()) }, q.z / q.w);
                 }
             }
             col.push(show(c));

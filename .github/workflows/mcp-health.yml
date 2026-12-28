@@ -1,0 +1,15 @@
+name: RuForma service check
+on:
+  push:
+    branches: [app-build-1.0.13]
+    paths: ['mcp/check_service.py','.github/workflows/mcp-health.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: python3 mcp/check_service.py

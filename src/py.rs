@@ -334,8 +334,9 @@ pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
     let (tx, rx) = mpsc::channel();
     let door = DOOR.get_or_init(|| {
         let (a, b) = mpsc::channel::<Ask>();
-        std::thread::Builder::new().name("python".into()).stack_size(96 << 20).spawn(move || for (code, scene, tx) in b {
+        std::thread::Builder::new().name("python-client".into()).stack_size(if cfg!(target_os="android"){12 << 20}else{96 << 20}).spawn(move || for (code, scene, tx) in b {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&code, scene))).unwrap_or_else(|_| Err("The script broke something inside RuForma Studio. Nothing was changed. Try doing it another way.".into()));
+            DESK.take(); // Release retained geometry even after an interpreter panic.
             let _ = tx.send(r);
         }).expect("no thread for Python");
         Mutex::new(a)
@@ -343,17 +344,117 @@ pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
     let _ = door.lock().unwrap_or_else(|e| e.into_inner()).send((code, scene, tx));
     rx
 }
-fn work(code: &str, scene: Scene) -> R<Made> {
+// Only plain values and generated meshes cross the process boundary. Object
+// IDs and the original Arc identities must remain local to the editor.
+#[derive(Serialize,Deserialize)]
+struct Output { out:Value, kept:Vec<Arc<Mesh>>, thing:Option<String>, said:String }
+
+fn finish(result:Output,from:Vec<Object>,sky:crate::light::Sky)->R<Made>{
+    let Output{out,kept,thing,said}=result;
+    collect(out,Desk{kept,thing,said,..Default::default()},from,sky)
+}
+
+fn work(code:&str, scene:Scene)->R<Made>{
+    let sky=scene.sky;
+    #[cfg(target_os="android")]
+    {
+        let mut scene=scene;
+        scene.refs.clear(); scene.sounds.clear(); scene.clips.clear();
+        finish(remote(code,&scene)?,scene.objects,sky)
+    }
+    #[cfg(not(target_os="android"))]
+    {
+        let from=scene.objects.clone();
+        finish(interpret(code,scene)?,from,sky)
+    }
+}
+
+#[cfg(any(target_os="android",test))]
+fn exchange(dir:&std::path::Path)->R<()>{
+    use std::{fs::File,io::BufReader};
+    let (code,scene):(String,Scene)=serde_json::from_reader(BufReader::new(File::open(dir.join("in")).map_err(|e|e.to_string())?)).map_err(|e|e.to_string())?;
+    let _=std::fs::remove_file(dir.join("out"));
+    let phase=|s:&str|{let _=std::fs::write(dir.join("phase"),s);};
+    let response=interpret_inner(&code,scene,&phase,|r|write_output(dir,r));
+    if dir.join("out").is_file(){return Ok(());}
+    write_output(dir,&response)
+}
+
+#[cfg(any(target_os="android",test))]
+fn write_output(dir:&std::path::Path,response:&R<Output>)->R<()>{
+    use std::{fs::File,io::{BufWriter,Write}};
+    let mut f=BufWriter::new(File::create(dir.join("partial")).map_err(|e|e.to_string())?);
+    serde_json::to_writer(&mut f,&response).map_err(|e|e.to_string())?;
+    f.flush().map_err(|e|e.to_string())?;
+    drop(f);
+    std::fs::rename(dir.join("partial"),dir.join("out")).map_err(|e|e.to_string())
+}
+
+#[cfg(target_os="android")]
+pub fn worker(folder:String)->bool{
+    // Android runs this in its own :python process. Capture only source
+    // locations here, never script contents or private error payloads.
+    let dir=std::path::PathBuf::from(folder);
+    let marker=dir.join("panic");
+    let previous=std::panic::take_hook();
+    std::panic::set_hook(Box::new(move|info|{
+        if let Some(loc)=info.location(){
+            let file=loc.file().rsplit('/').next().unwrap_or("unknown");
+            let _=std::fs::write(&marker,format!("{file} line {}",loc.line()));
+        }
+    }));
+    let result=std::thread::Builder::new().name("python".into()).stack_size(96<<20)
+        .spawn(move|| exchange(&dir))
+        .ok().and_then(|h|h.join().ok()).is_some_and(|r|r.is_ok());
+    std::panic::set_hook(previous);
+    result
+}
+
+#[cfg(target_os="android")]
+fn remote(code:&str,scene:&Scene)->R<Output>{
+    use std::{fs,io::{BufReader,BufWriter,Write}};
+    let dir=crate::files::dir(2).join(format!("python-{}",crate::link::new_key()));
+    fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let r=(|| -> R<Output> {
+        let mut f=BufWriter::new(fs::File::create(dir.join("in")).map_err(|e|e.to_string())?);
+        serde_json::to_writer(&mut f,&(code,scene)).map_err(|e|e.to_string())?;
+        f.flush().map_err(|e|e.to_string())?;
+        drop(f);
+        let clean=crate::mobile::python_job(&dir);
+        if !dir.join("out").is_file() {
+            let phase=std::fs::read_to_string(dir.join("phase")).unwrap_or_else(|_|"service startup".into());
+            let location=std::fs::read_to_string(dir.join("panic")).map(|l|format!(" ({l})")).unwrap_or_default();
+            let msg=format!("Python stopped during {phase}{location}. Scene unchanged. Use the native build tool instead of retrying Python.");
+            crate::files::report(&msg);
+            return Err(msg);
+        }
+        if !clean {crate::files::report("Worker exited after completing its output. Reading the committed result.");
+        }
+        let f=fs::File::open(dir.join("out")).map_err(|e|e.to_string())?;
+        serde_json::from_reader::<_,R<Output>>(BufReader::new(f)).map_err(|e|e.to_string())?
+    })();
+    let _=fs::remove_dir_all(dir);
+    r
+}
+
+#[cfg(not(target_os="android"))]
+fn interpret(code:&str,scene:Scene)->R<Output>{
+    interpret_inner(code,scene,&|_|{},|_|Ok(()))
+}
+fn interpret_inner(code:&str,scene:Scene,phase:&dyn Fn(&str),commit:impl FnOnce(&R<Output>)->R<()>)->R<Output>{
+    phase("interpreter startup");
     if code.len() > 400_000 { return Err("the script is too long".into()); }
-    let from = scene.objects.clone();
-    let sky = scene.sky;
     DESK.with_borrow_mut(|d| *d = Desk { scene, ..Default::default() });
     let (stop, hears) = vm::signal::user_signal_channel();
     let (done, wait) = mpsc::channel::<()>();
     std::thread::spawn(move || if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(Duration::from_secs(LONGEST)) { let _ = stop.send(Box::new(|vm| Err(vm.new_exception_msg(vm.ctx.exceptions.keyboard_interrupt.to_owned(), format!("it ran for more than {LONGEST} seconds").into())))); });
+    phase("interpreter startup / VM context");
     let b = vm::Interpreter::builder(Default::default());
+    phase("interpreter startup / native bindings");
     let m = _real::module_def(&b.ctx);
+    phase("interpreter startup / VM initialization");
     let py = b.add_native_module(m).init_hook(move |vm| vm.set_user_signal_channel(hears)).build();
+    phase("module setup");
     let r = py.enter(|vm| {
         let run = |src: &str, name: &str, scope: &vm::scope::Scope| vm.run_string(scope.clone(), src, name);
         let base = vm.new_scope_with_builtins();
@@ -367,16 +468,24 @@ fn work(code: &str, scene: Scene) -> R<Made> {
         let own = vm.new_scope_with_builtins();
         let _ = own.globals.set_item("__name__", vm.ctx.new_str("__main__").into(), vm);
         let _ = own.globals.set_item("bpy", base.globals.get_item("bpy", vm).map_err(|e| wrong(vm, e, ""))?, vm);
+        phase("script execution");
         run(code, "<script>", &own).map_err(|e| wrong(vm, e, code))?;
+        phase("model conversion");
         run("END()", "<real end>", &base).map_err(|e| wrong(vm, e, code))?;
         Ok::<_, String>(())
     });
-    drop(py);
     drop(done);
+    phase("writing result");
     let mut d = DESK.take();
-    if let Err(e) = r { let said = d.said.trim(); return Err(format!("The script stopped. Nothing was changed.\n{e}{}", if said.is_empty() { String::new() } else { format!("\nPrinted before that:\n{said}") })); }
-    let out = d.out.take().ok_or("the script ended before it was finished")?;
-    collect(out, d, from, sky)
+    let response=r.and_then(|_|{
+        let out=d.out.take().ok_or("the script ended before it was finished")?;
+        Ok(Output{out,kept:d.kept,thing:d.thing,said:d.said})
+    }).map_err(|e|format!("The script stopped. Nothing was changed.\n{e}"));
+    // Commit only a complete END result before destroying the interpreter.
+    commit(&response)?;
+    phase("interpreter cleanup");
+    drop(py);
+    response
 }
 /// What went wrong and in which line, without the insides of RuForma Studio.
 fn wrong(vm: &VirtualMachine, e: PyBaseExceptionRef, code: &str) -> String {
@@ -400,7 +509,7 @@ struct ModIn { on: bool, #[serde(rename = "mod")] m: Value, target: Option<u64> 
 struct Look { name: String, color: [f32; 4], metallic: f32, roughness: f32, emission: f32, #[serde(default)] keep: Option<(u64, usize)> }
 
 fn collect(mut out: Value, d: Desk, from: Vec<Object>, sky: crate::light::Sky) -> R<Made> {
-    let list: Vec<Left> = serde_json::from_value(out["objects"].clone()).map_err(|e| format!("The script left something RuForma Studio can't read: {e}. Nothing was changed."))?;
+    let list: Vec<Left> = serde_json::from_value(out["objects"].take()).map_err(|e| format!("The script left something RuForma Studio can't read: {e}. Nothing was changed."))?;
     let shapes: Vec<Flat> = serde_json::from_value(out["meshes"].take()).map_err(|e| format!("The script left a mesh RuForma Studio can't read: {e}. Nothing was changed."))?;
     let shapes: Vec<R<Arc<Mesh>>> = shapes.into_iter().map(|m| match m.kept { Some(i) => d.kept.get(i).map(|m| (**m).clone()).ok_or("a mesh is gone".into()), None => round(m) }.map(|mut m| { m.compact(&|_| false); Arc::new(m) })).collect();
     let ids: HashMap<u64, u64> = list.iter().map(|l| (l.key, l.id.unwrap_or_else(new_id))).collect();
@@ -456,6 +565,29 @@ mod t {
     fn go(e: &mut Editor, code: &str) -> R<String> {
         let m = run(code.into(), e.scene.resting()).recv().unwrap()?;
         agent::python_now(e, &m, &json!({ "look": false })).map(|d| d.text)
+    }
+    #[test]
+    fn studio_worker_roundtrip(){
+        std::thread::Builder::new().stack_size(96<<20).spawn(||{
+            let dir=std::env::temp_dir().join(crate::link::new_key());
+            std::fs::create_dir(&dir).unwrap();
+            let mut scene=Scene::default();
+            for x in [2,4] {
+                let code=format!("import bpy\nbpy.ops.mesh.primitive_cube_add(location=({x},0,0))");
+                std::fs::write(dir.join("in"),serde_json::to_vec(&(code,&scene)).unwrap()).unwrap();
+                exchange(&dir).unwrap();
+                let result=serde_json::from_slice::<R<Output>>(&std::fs::read(dir.join("out")).unwrap()).unwrap().unwrap();
+                let m=finish(result,scene.objects.clone(),scene.sky).unwrap();
+                adopt(&mut scene,&m);
+            }
+            std::fs::write(dir.join("in"),serde_json::to_vec(&("raise ValueError('bad mesh')",&scene)).unwrap()).unwrap();
+            exchange(&dir).unwrap();
+            let error=serde_json::from_slice::<R<Output>>(&std::fs::read(dir.join("out")).unwrap()).unwrap().err().unwrap();
+            assert!(error.contains("bad mesh"));
+            assert_eq!(scene.objects.len(),2);
+            assert_ne!(scene.objects[0].id,scene.objects[1].id);
+            std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
     }
     #[test]
     fn last_script_can_be_changed() {

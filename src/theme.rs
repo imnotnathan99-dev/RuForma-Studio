@@ -1,20 +1,20 @@
 //! Look and feel: black surfaces, thin lines, plain white icons. Colour is kept for the model.
 use egui::*;
 pub const BG: Color32 = Color32::from_rgb(0, 0, 0);
-pub const PANEL: Color32 = Color32::from_rgb(0, 0, 0);
-pub const RAISED: Color32 = Color32::from_rgb(13, 13, 15);
-pub const HOVER: Color32 = Color32::from_rgb(20, 20, 23);
-pub const LINE: Color32 = Color32::from_rgb(34, 34, 38);
+pub const PANEL: Color32 = Color32::from_rgb(9, 9, 10);
+pub const RAISED: Color32 = Color32::from_rgb(20, 20, 22);
+pub const HOVER: Color32 = Color32::from_rgb(52, 23, 27);
+pub const LINE: Color32 = Color32::from_rgb(50, 45, 47);
 pub const TEXT: Color32 = Color32::from_rgb(236, 236, 238);
-pub const DIM: Color32 = Color32::from_rgb(146, 146, 152);
-pub const HOT: Color32 = Color32::from_rgb(255, 132, 48);
+pub const DIM: Color32 = Color32::from_rgb(180, 175, 178);
+pub const HOT: Color32 = Color32::from_rgb(255, 57, 73);
 pub const AXIS: [Color32; 3] = [Color32::from_rgb(238, 72, 84), Color32::from_rgb(118, 200, 66), Color32::from_rgb(64, 138, 255)];
 
 pub const GREEN: Color32 = Color32::from_rgb(92, 220, 122);
 pub const YELLOW: Color32 = Color32::from_rgb(255, 200, 61);
-pub const RED: Color32 = Color32::from_rgb(255, 84, 94);
+pub const RED: Color32 = Color32::from_rgb(255, 66, 80);
 /// Behind whatever is picked.
-pub const PICK: Color32 = Color32::from_rgb(34, 34, 38);
+pub const PICK: Color32 = Color32::from_rgb(134, 21, 35);
 
 pub fn glyph(p: &Painter, c: Pos2, g: &str, size: f32, col: Color32) { p.text(c, Align2::CENTER_CENTER, g, font(size), col); }
 
@@ -71,7 +71,7 @@ pub fn install(ctx: &Context) {
     v.extreme_bg_color = BG;
     v.faint_bg_color = Color32::from_rgb(8, 8, 9);
     v.override_text_color = None;
-    v.selection.bg_fill = Color32::from_rgb(70, 70, 76);
+    v.selection.bg_fill = PICK;
     v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     v.slider_trailing_fill = true;
     v.striped = false;
@@ -83,8 +83,8 @@ pub fn install(ctx: &Context) {
         w.bg_stroke = Stroke::new(1.0, LINE);
         w.fg_stroke = Stroke::new(1.0, fg);
     }
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_gray(70));
-    v.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_gray(110));
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, PICK);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, RED);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     ctx.set_style(s);
 }
@@ -117,7 +117,10 @@ pub fn tool(ui: &mut Ui, g: &str, name: &str, on: bool, size: Vec2, tip: &str) -
     let (r, p) = ui.allocate_exact_size(size, Sense::click());
     let en = ui.is_enabled();
     let lit = on || (en && p.hovered());
-    if on { ui.painter().rect_filled(r.shrink(1.5), 5.0, PICK); }
+    if on || p.hovered() || p.is_pointer_button_down_on() {
+        ui.painter().rect_filled(r.shrink(1.5), 5.0, if p.is_pointer_button_down_on(){Color32::from_rgb(194,24,42)}else if on {PICK}else{HOVER});
+        if on {ui.painter().vline(r.left()+1.,r.shrink(6.).y_range(),Stroke::new(2.,RED));}
+    }
     let col = if !en { fade(DIM, 0.4) } else if lit { Color32::WHITE } else { DIM };
     let c = if name.is_empty() { r.center() } else { r.center() - vec2(0.0, 7.0) };
     glyph(ui.painter(), c, g, if name.is_empty() { (size.min_elem() * 0.56).min(20.0) } else { 19.0 }, col);
@@ -148,7 +151,7 @@ fn switch<T: PartialEq + Copy>(ui: &mut Ui, id: &str, cur: T, items: &[(T, &str,
         let on = it.0 == cur;
         let p = ui.interact(c, ui.id().with((id, i)), Sense::click());
         if on { ui.painter().rect_filled(c.shrink2(vec2(1.0, 3.0)), 5.0, PICK); }
-        ui.painter().with_clip_rect(c).text(c.center(), Align2::CENTER_CENTER, it.1, font(if *w < 85.0 { 10.0 } else { 13.5 }), if on || p.hovered() { Color32::WHITE } else { DIM });
+        ui.painter().with_clip_rect(c).text(c.center(), Align2::CENTER_CENTER, it.1, font(if w < 85.0 { 10.0 } else { 13.5 }), if on || p.hovered() { Color32::WHITE } else { DIM });
         p.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, it.1));
         if p.clicked() { out = Some(it.0); }
         if !it.2.is_empty() { p.on_hover_text(it.2); }
@@ -160,8 +163,8 @@ fn push(ui: &mut Ui, s: &str, main: bool) -> Response {
     let g = ui.painter().layout_no_wrap(s.to_string(), if main { bold(14.0) } else { font(13.5) }, Color32::PLACEHOLDER);
     let (r, p) = ui.allocate_exact_size(vec2(g.size().x + if main { 28.0 } else { 20.0 }, if main { 30.0 } else { 26.0 }), Sense::click());
     let live = en && (p.hovered() || p.has_focus());
-    let fill = if p.is_pointer_button_down_on() { BG } else if live { Color32::from_rgb(44, 44, 49) } else if main { PICK } else { RAISED };
-    ui.painter().rect(r.shrink(0.5), 5.0, fill, Stroke::new(1.0, if main { Color32::from_gray(74) } else { LINE }), StrokeKind::Inside);
+    let fill = if p.is_pointer_button_down_on() { PICK } else if main { Color32::from_rgb(189,22,41) } else if live { HOVER } else { RAISED };
+    ui.painter().rect(r.shrink(0.5), 5.0, fill, Stroke::new(1.0, if main { RED } else { LINE }), StrokeKind::Inside);
     ui.painter().galley(r.center() - g.size() * 0.5, g, fade(if live || main { Color32::WHITE } else { TEXT }, if en { 1.0 } else { 0.4 }));
     p.widget_info(|| WidgetInfo::labeled(WidgetType::Button, en, s));
     p

@@ -1,5 +1,7 @@
 package app.real.studio;
 
+import android.app.PendingIntent;
+
 import android.app.Activity;
 import android.content.*;
 import android.database.Cursor;
@@ -28,16 +30,118 @@ public final class MainActivity extends Activity {
         if (b != null) giving = b.getString("giving");
         projects = new File(getFilesDir(), "projects");
         scratch = new File(getCacheDir(), "scratch");
+        Core.app=getApplicationContext();
         Core.init(getApplicationContext(), new File(getFilesDir(), "settings").getPath(), projects.getPath(), scratch.getPath());
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        if (Build.VERSION.SDK_INT >= 30) new Thread(this::noteExit, "exit-report").start();
         screen = new Screen();
         setContentView(screen);
         screen.requestFocus();
+        screen.post(this::immerse);
+    }
+    // Save only OS diagnostics, locally, for the user's Copy problem report button.
+    @android.annotation.TargetApi(30)
+    // Read only bounded, non-content diagnostics from the Android tombstone.
+    // Never copy raw logs, memory dumps, file paths or abort strings to the report.
+    private static final class Proto {
+        final byte[] data;
+        int p, end, field, start, stop;
+        long value;
+        Proto(byte[] b,int a,int z) { data=b; p=a; end=z; }
+        long number() throws IOException {
+            long v=0;
+            for(int i=0;i<64 && p<end;i+=7) {
+                int x=data[p++]&255;
+                v|=(long)(x&127)<<i;
+                if(x<128) return v;
+            }
+            throw new IOException();
+        }
+        boolean next() throws IOException {
+            if(p>=end) return false;
+            int tag=(int)number(); field=tag>>>3;
+            int type=tag&7;
+            value=0;
+            if(type==0) value=number();
+            long len=type==2?number():type==1?8:type==5?4:type==0?0:-1;
+            if(len<0 || len>end-p) throw new IOException();
+            start=p; p+=(int)len; stop=p;
+            return true;
+        }
+        Proto sub(){return new Proto(data,start,stop);}
+        String str(){return new String(data,start,Math.min(512,stop-start),java.nio.charset.StandardCharsets.UTF_8);}
+    }
+    private static String nativeInfo(android.app.ApplicationExitInfo e) {
+        StringBuilder result=new StringBuilder();
+        try(InputStream in=e.getTraceInputStream()){
+            if(in==null) return "";
+            byte[] data=new byte[2*1024*1024];
+            int n=0,k;
+            while(n<data.length && (k=in.read(data,n,data.length-n))>0) n+=k;
+            Proto t=new Proto(data,0,n);
+            long tid=-1;
+            while(t.next()){
+                if(t.field==6) tid=t.value;
+                if(t.field==14){
+                    String msg=t.str().toLowerCase(java.util.Locale.ROOT);
+                    for(String s:new String[]{"stack overflow","stack corruption","out of memory","allocation","scudo","fortify","jni","panic","assertion","mutex","fdsan","terminate"}) {
+                        if(msg.contains(s)){result.append("Abort category: ").append(s).append("\n");break;}
+                    }
+                }
+                if(t.field!=16) continue;
+                Proto entry=t.sub(), thread=null;
+                long id=-2;
+                while(entry.next()){if(entry.field==1) id=entry.value; if(entry.field==2) thread=entry.sub();}
+                if(id!=tid || thread==null) continue;
+                int frames=0;
+                while(thread.next()){
+                    if(thread.field==2){
+                        String name=thread.str();
+                        result.append("Native thread: ").append(name.matches("GLThread.*|model-worker|python|main|RenderThread")?name:"other").append("\n");
+                    }
+                    if(thread.field!=4 || frames++>=16) continue;
+                    Proto f=thread.sub(); long pc=0; String so="unknown";
+                    while(f.next()){
+                        if(f.field==1) pc=f.value;
+                        if(f.field==6){
+                            String base=new File(f.str()).getName();
+                            if(base.matches("[a-zA-Z0-9_.+-]+[.]so")) so=base;
+                        }
+                    }
+                    result.append(so).append("+").append(Long.toHexString(pc)).append(" ");
+                }
+                break;
+            }
+        }catch(Exception unavailable){ /* traces expire independently of exit records */ }
+        return result.length()==0?"":result.toString()+"\n";
+    }
+    private void noteExit() {
+        try {
+            java.util.List<android.app.ApplicationExitInfo> history =
+                getSystemService(android.app.ActivityManager.class).getHistoricalProcessExitReasons(getPackageName(), 0, 3);
+            File dir = new File(getFilesDir(), "settings");
+            dir.mkdirs();
+            try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "last-exit.txt"))) {
+                for (android.app.ApplicationExitInfo e : history) {
+                    String why;
+                    switch (e.getReason()) {
+                        case android.app.ApplicationExitInfo.REASON_LOW_MEMORY: why = "low memory"; break;
+                        case android.app.ApplicationExitInfo.REASON_ANR: why = "not responding"; break;
+                        case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE: why = "native crash"; break;
+                        case android.app.ApplicationExitInfo.REASON_CRASH: why = "Java crash"; break;
+                        default: why = "reason " + e.getReason();
+                    }
+                    // Exit summary
+                    out.write("[" + e.getTimestamp()/1000 + "] Android " + (e.getProcessName().endsWith(":python") ? "Python worker " : "editor ") + why + ", status " + e.getStatus() + ", RSS " + e.getRss() + " KB\n");
+                    if (Build.VERSION.SDK_INT>=31 && e.getReason()==android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) out.write(nativeInfo(e));
+                }
+            }
+        } catch (Exception unavailable) { android.util.Log.w("RuForma", "Exit history unavailable", unavailable); }
     }
     /** Hides the status and navigation bars. A swipe from the edge shows them for a moment. */
     private void immerse() {
@@ -54,13 +158,17 @@ public final class MainActivity extends Activity {
     private final Handler hands = new Handler(Looper.getMainLooper());
     private final Runnable work = this::work;
     @Override protected void onPause() {
-        screen.queueEvent(Core::pause);
+        // Do not block the Activity on a large project save while the GL thread pauses.
         screen.onPause();
+        screen.queueEvent(Core::pause);
         away = stay;
-        if (away) { startForegroundService(new Intent(this, Stay.class)); hands.postDelayed(work, 250); }
+        if (away) {
+            try { startForegroundService(new Intent(this, Stay.class)); hands.postDelayed(work, 250); }
+            catch (IllegalStateException | SecurityException denied) { away = false; say("Background work paused by Android."); }
+        }
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); }
+    @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); screen.post(this::immerse); }
     @Override protected void onDestroy() { rest(); super.onDestroy(); }
     /** The drawing thread still takes jobs while there is nothing to draw on. */
     private void work() { if (away) screen.queueEvent(() -> { final boolean on = Core.work(); hands.post(() -> { if (!away) return; if (on) hands.postDelayed(work, 250); else rest(); }); }); }
@@ -85,6 +193,7 @@ public final class MainActivity extends Activity {
                 case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RuForma Studio", v)); break;
                 case "update": downloadUpdate(v); break;
                 case "url": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(v))); break;
+                case "renderError": say("Drawing stopped after repeated errors. Tap to retry."); break;
                 case "home": moveTaskToBack(true); break;
             }
         } catch (ActivityNotFoundException e) { say("This phone has no app for that"); }
@@ -159,7 +268,17 @@ public final class MainActivity extends Activity {
                     if (give == null || d.getData() == null) return;
                     try (InputStream in = new FileInputStream(give); OutputStream out = getContentResolver().openOutputStream(d.getData(), "wt")) { copy(in, out); }
                     new File(give).delete();
-                    say("Saved");
+                    runOnUiThread(()->{
+                        if(isFinishing() || isDestroyed()) return;
+                        new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Download saved")
+                            .setMessage("Join our Discord to share your work and get help with RuForma Studio.")
+                            .setNegativeButton("Close",null)
+                            .setPositiveButton("Join Discord",(dialog,which)->{
+                                try {startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://discord.gg/RjJZKQFVKd")));}
+                                catch(ActivityNotFoundException e){say("No browser available");}
+                            }).show();
+                    });
                 } else if (d.getClipData() != null) { for (int i = 0; i < d.getClipData().getItemCount(); i++) take(code, d.getClipData().getItemAt(i).getUri()); }
                 else if (d.getData() != null) take(code, d.getData());
             } catch (IOException | RuntimeException e) { say("Couldn't use that file"); }
@@ -206,6 +325,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets a = i.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 l = a.left; t = a.top; r = a.right; b = a.bottom;
+                if (!i.isVisible(WindowInsets.Type.ime()) && i.isVisible(WindowInsets.Type.systemBars())) post(MainActivity.this::immerse);
                 size();
             }
             return i;

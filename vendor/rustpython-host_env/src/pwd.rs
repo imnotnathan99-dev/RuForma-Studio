@@ -28,6 +28,9 @@ impl From<User> for Passwd {
             passwd: cstr_lossy(user.passwd),
             uid: user.uid.as_raw(),
             gid: user.gid.as_raw(),
+            #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+            gecos: String::new(),
+            #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
             gecos: cstr_lossy(user.gecos),
             dir: pathbuf_lossy(user.dir),
             shell: pathbuf_lossy(user.shell),

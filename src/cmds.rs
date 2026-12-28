@@ -6,12 +6,12 @@ use glam::Vec2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum C {
-    New, Open, Save, SaveAs, Import, Export, Menu, Undo, Redo, Search, AddMenu, Fps, Sound, Music, Link, Keys, Vfx, Effect(u8), FxPlay, Anim, AddKey, Attach, Detach, Record, Sfx, AddRef, Refs, Lamp(bool), Base, Shadows, Lighting,
+    New, Open, Save, SaveAs, Import, Export, Menu, Undo, Redo, Search, AddMenu, Sound, Music, Link, Keys, Vfx, Effect(u8), FxPlay, Anim, AddKey, Attach, Detach, Record, Sfx, AddRef, Refs, Lamp(bool), Base, Shadows, Lighting,
     Add(Prim), Text, Dup, Delete, DelV, DelE, DelF, Dissolve, DissolveFlat, Join, SepLoose, Separate, Hide, Unhide, Apply, ApplyMods, OriginCenter, OriginCursor, CursorSel, CursorZero,
     Smooth, Flat, Sub, Union, Inter, AddMod(u8), Tab, Sculpt, ObjMode, SV, SE, SF, All, None, Invert, Grow, Shrink, Linked, Bounds, NonManifold, BoxSel,
     Move, Rotate, Scale, Extrude, ExtrudeEach, Inset, Bevel, BevelV, Loop, Knife, Subdivide, Bridge, Fill, GridFill, FillHoles, Connect, MergeC, MergeF, MergeL, MergeAll, MergeD, Split, Tri, Quads, Poke, FlipN, RecalcN, Fatten, SmoothV, ToSphere, Random, Spin, Slice,
     Remesh, UvSmart, UvBox, UvView, UvCyl, UvSphere, UvWin,
-    Front, Back, Right, Left, Top, Bottom, Ortho, FrameSel, FrameAll, Xray, Wire, Grid, Checker, ShadeW, ShadeS, ShadeM, Panel, Prop, Snap, Mirror(u8),
+    Front, Back, Right, Left, Top, Bottom, Ortho, FrameSel, FrameAll, Xray, Wire, Checker, ShadeW, ShadeS, ShadeM, Panel, Prop, Snap, Mirror(u8),
 }
 pub struct Cmd { pub c: C, pub name: String, pub icon: &'static str, pub menu: &'static str, pub key: Option<KeyboardShortcut>, pub modes: u8 }
 pub const OBJ: u8 = 1; pub const EDT: u8 = 2; pub const SCU: u8 = 4; pub const ANY: u8 = 7;
@@ -150,13 +150,9 @@ pub fn table() -> &'static [Cmd] {
         add(C::ShadeM, "Material view", ph::PALETTE, "View", ANY, None);
         add(C::Xray, "X-ray", ph::SCAN, "View", ANY, Some((a, K::Z)));
         add(C::Wire, "Show wires", ph::POLYGON, "View", ANY, None);
-        add(C::Grid, "Show grid", ph::GRID_FOUR, "View", ANY, None);
-        add(C::Lighting, "Lighting…", ph::SUN_HORIZON, "View", ANY, None);
-        add(C::Base, "Show baseplate", ph::CHECKERBOARD, "View", ANY, None);
-        add(C::Shadows, "Shadows", ph::SUN, "View", ANY, None);
         add(C::Checker, "Checker texture", ph::CHECKERBOARD, "View", ANY, None);
         add(C::UvWin, "UV layout", ph::IMAGE, "View", ANY, None);
-        add(C::Fps, "FPS counter", ph::GAUGE, "View", ANY, None);
+        add(C::Music, "Settings", ph::GEAR_SIX, "View", ANY, None);
         add(C::Sound, "Interface sounds", ph::SPEAKER_HIGH, "View", ANY, None);
         add(C::Link, "Connect an AI", ph::PLUGS_CONNECTED, "View", ANY, None);
         add(C::Panel, "Side panel", ph::SIDEBAR_SIMPLE, "View", ANY, Some((n, K::N)));
@@ -257,7 +253,7 @@ pub fn run(ed: &mut Editor, c: C, mouse: Vec2) -> bool {
         C::Front => ed.cam.view(-Q, 0.0), C::Back => ed.cam.view(Q, 0.0), C::Right => ed.cam.view(0.0, 0.0), C::Left => ed.cam.view(PI, 0.0), C::Top => ed.cam.view(-Q, 1.5607), C::Bottom => ed.cam.view(-Q, -1.5607),
         C::Ortho => ed.cam.ortho = !ed.cam.ortho, C::FrameSel => ed.frame_sel(), C::FrameAll => ed.frame_all(),
         C::ShadeW => ed.shading = Shading::Wire, C::ShadeS => ed.shading = Shading::Solid, C::ShadeM => ed.shading = Shading::Material,
-        C::Xray => ed.xray = !ed.xray, C::Wire => ed.wire = !ed.wire, C::Grid => ed.grid = !ed.grid, C::Checker => ed.checker = !ed.checker, C::Prop => { ed.prop_edit = !ed.prop_edit; let s = if ed.prop_edit { "Proportional editing on" } else { "Proportional editing off" }; ed.say(s) } C::Snap => ed.snap = !ed.snap,
+        C::Xray => ed.xray = !ed.xray, C::Wire => ed.wire = !ed.wire, C::Checker => ed.checker = !ed.checker, C::Prop => { ed.prop_edit = !ed.prop_edit; let s = if ed.prop_edit { "Proportional editing on" } else { "Proportional editing off" }; ed.say(s) } C::Snap => ed.snap = !ed.snap,
         _ => return false,
     }
     true

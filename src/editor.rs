@@ -83,7 +83,12 @@ pub enum ModalKind {
 struct Bent { geo: Arc<Geo>, skin: Arc<crate::rig::Skin>, at: Vec<u32>, ties: Vec<crate::rig::Pull>, pose: Vec<Mat4>, out: Arc<Geo>, bb: (Vec3, Vec3), ver: u64 }
 struct Cached { mesh: Arc<Mesh>, mods: Vec<Modifier>, angle: f32, deps: Vec<(Arc<Mesh>, Mat4)>, lines: bool, mask: u64, eval: Arc<Mesh>, geo: Arc<Geo>, ver: u64, bb: (Vec3, Vec3) }
 
+fn next_revision() -> u64 {
+    static N:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+    N.fetch_add(1,std::sync::atomic::Ordering::Relaxed)
+}
 pub struct Editor {
+    pub revision:u64,
     pub scene: Scene,
     /// Selected ids; the last is the active object.
     pub sel: Vec<u64>,
@@ -153,7 +158,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(scene: Scene) -> Self {
         Editor {
-            sel: scene.objects.last().map(|o| o.id).into_iter().collect(), scene, mode: Mode::Object, smode: SelMode::Vert, esel: Sel::default(), undo: vec![], redo: vec![], last: None, modal: None, tool: Tool::Move,
+            revision:next_revision(), sel: scene.objects.last().map(|o| o.id).into_iter().collect(), scene, mode: Mode::Object, smode: SelMode::Vert, esel: Sel::default(), undo: vec![], redo: vec![], last: None, modal: None, tool: Tool::Move,
             cam: Camera::default(), shading: Shading::Material, xray: false, wire: false, grid: true, checker: false, snap: false, snap_vert: false, snap_step: 0.25, pivot: Pivot::Median, local: false, prop_edit: false, prop_r: 1.0, cursor: Vec3::ZERO,
             brush: Brush::Draw, brush_r: 0.4, brush_s: 0.5, sym: true, mask: vec![], mask_ver: 0, stroke: None, path: None, dirty: false, toast: vec![], now: 0.0, script: Default::default(), ride: None, live: Default::default(), along: None, vfx: false, fx_t: 0.0, fx_play: true, anim: false, play: false, at: 0.0, cues: vec![], going: Default::default(), tones: vec![], bent: Default::default(), told: vec![], cache: HashMap::new(), ver: 1, ov: None,
         }
@@ -165,10 +170,31 @@ impl Editor {
 
     // ---- history
     pub fn snapshot(&self) -> Snap { Snap { scene: self.scene.clone(), sel: self.sel.clone(), mode: self.mode, esel: self.esel.clone(), smode: self.smode } }
-    fn restore(&mut self, s: Snap) { self.scene = s.scene; self.sel = s.sel; self.mode = s.mode; self.esel = s.esel; self.smode = s.smode; self.stroke = None; if self.anim { self.pose(); } else { self.scene.unpose(); } }
+    fn restore(&mut self, s: Snap) { self.revision=next_revision(); self.scene = s.scene; self.sel = s.sel; self.mode = s.mode; self.esel = s.esel; self.smode = s.smode; self.stroke = None; if self.anim { self.pose(); } else { self.scene.unpose(); } }
     pub fn commit(&mut self, name: &str, before: Snap) {
+        self.revision=next_revision();
         self.undo.push((name.into(), before));
-        if self.undo.len() > 200 { self.undo.remove(0); }
+        if crate::MOBILE {
+            // Snapshots share meshes. Count each retained allocation only once, newest first.
+            let mut seen = std::collections::HashSet::new();
+            let mut bytes = 0usize;
+            let mut keep = 0;
+            for (_, snap) in self.undo.iter().rev().take(48) {
+                let objects = &snap.scene.objects;
+                bytes = bytes.saturating_add(std::mem::size_of_val(objects.as_slice()));
+                for obj in objects {
+                    let mesh = &obj.mesh;
+                    if seen.insert(std::sync::Arc::as_ptr(mesh)) {
+                        bytes = bytes.saturating_add(std::mem::size_of_val(mesh.pos.as_slice()))
+                            .saturating_add(std::mem::size_of_val(mesh.faces.as_slice()));
+                    }
+                }
+                if keep > 0 && bytes > 64 * 1024 * 1024 { break; }
+                keep += 1;
+            }
+            let excess = self.undo.len() - keep;
+            self.undo.drain(..excess);
+        } else if self.undo.len() > 200 { self.undo.remove(0); }
         self.redo.clear();
         self.last = None;
         self.dirty = true;
@@ -892,6 +918,27 @@ impl Editor {
         let b = |o: &Object| { let (a, b) = o.mesh.bounds(); let m = o.mat(); (0..8).map(|i| m.transform_point3(Vec3::new(if i & 1 > 0 { a.x } else { b.x }, if i & 2 > 0 { a.y } else { b.y }, if i & 4 > 0 { a.z } else { b.z }))).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p))) };
         let l = self.live.parts.iter().filter(|o| !o.mesh.pos.is_empty()).map(b).reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)));
         if let Some((a, b)) = l { self.cam.frame(a, b); self.along = Some(self.cam); }
+    }
+    pub fn build_copy(&self,python:bool)->Editor {
+        let mut e=Editor::new(self.scene.resting());
+        e.sel=self.sel.clone();
+        e.cursor=self.cursor;
+        if python {
+            e.script=self.script.clone();
+            if self.redo.is_empty() {
+                if let Some(last)=self.undo.last().filter(|x|x.0=="AI Python") {e.undo.push(last.clone());}
+            }
+        }
+        e
+    }
+
+    pub fn use_geometry(&mut self, other:&mut Editor) {
+        for (id,mut item) in other.cache.drain() {
+            if self.cache.get(&id).is_some_and(|old| Arc::ptr_eq(&old.mesh,&item.mesh) && old.mods==item.mods && old.angle==item.angle) { continue; }
+            self.ver+=1;
+            item.ver=self.ver;
+            self.cache.insert(id,item);
+        }
     }
     pub fn frame(&mut self) -> Frame {
         let edit_id = (self.mode != Mode::Object).then(|| self.sel.last().copied()).flatten();

@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -23,11 +23,30 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { songs: Vec<Song>, recent: Vec<String>, hide_fps: bool, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { voxel:bool, intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, project_volume: Option<u8>, saved_worker:String, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+#[test]
+fn studio_music_settings(){
+    let mut s:Settings=serde_json::from_str("{}").unwrap();
+    assert_eq!(s.music_level(Stage::Menu,true),100);
+    assert_eq!(s.music_level(Stage::Editor,true),25);
+    s.project_volume=Some(40);
+    let saved:Settings=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(saved.music_level(Stage::Editor,true),40);
+    assert_eq!(saved.music_level(Stage::Menu,false),0);
+    s.no_music=true;
+    assert_eq!(s.music_level(Stage::Menu,true),0);
+    assert_eq!(s.music_level(Stage::Editor,true),0);
+}
 impl Settings {
     fn file() -> Option<PathBuf> { files::settings() }
+    fn music_level(&self,stage:Stage,focused:bool)->u8 {
+        if !focused || self.no_music || self.mute {0}
+        else if stage==Stage::Editor {self.project_volume.unwrap_or(25).min(100)}
+        else {100}
+    }
     fn load() -> Self {
         let mut s: Self = Self::file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if s.link_host.contains("real-mcp.dev") { s.link_host.clear(); s.link_key.clear(); s.link_ok.clear(); s.link_on=false; }
         if s.link_host.trim().is_empty() { s.link_host = link::HOST.into(); }
         // A phone keeps projects in one folder, and that folder can move when the app updates.
         #[cfg(any(target_os = "android", target_os = "ios"))] { s.recent = files::projects(); }
@@ -47,26 +66,7 @@ impl Settings {
 #[derive(PartialEq, Clone, Copy)]
 enum Stage { Loading, Menu, Editor }
 #[derive(Clone, PartialEq)]
-enum After { Menu, Quit, New(Start), Open(PathBuf) }
-
-/// Real frame times, measured from one drawn frame to the next.
-#[derive(Default)]
-struct Fps { last: Option<std::time::Instant>, dt: std::collections::VecDeque<f32>, shown: f32, at: f64 }
-impl Fps {
-    fn tick(&mut self, now: f64) {
-        let t = std::time::Instant::now();
-        if let Some(l) = self.last.replace(t) { self.dt.push_back((t - l).as_secs_f32()); }
-        while self.dt.len() > 90 { self.dt.pop_front(); }
-        // Refresh the number four times a second, or it is too quick to read.
-        if now - self.at > 0.25 { self.at = now; let (mut n, mut s) = (0, 0.0); for d in self.dt.iter().rev() { n += 1; s += d; if s > 0.5 { break; } } if n > 0 { self.shown = s / n as f32; } }
-    }
-    fn draw(&self, p: &Painter, at: Pos2) {
-        let ms = self.shown.max(1e-5) * 1000.0;
-        p.rect_filled(Rect::from_min_size(at - vec2(8.0, 4.0), vec2(68.0, 26.0)), 5.0, Color32::from_black_alpha(190));
-        let r = p.text(at, Align2::LEFT_TOP, format!("{:.0}", 1000.0 / ms), mono(15.0), if ms < 20.0 { GREEN } else if ms < 40.0 { YELLOW } else { RED });
-        p.text(pos2(r.right() + 5.0, r.bottom() - 1.0), Align2::LEFT_BOTTOM, "FPS", mono(10.5), DIM);
-    }
-}
+enum After { Menu, Quit, Open(PathBuf) }
 
 /// A picture an AI asked for: taken once the camera has settled.
 struct Shot { id: String, at: f64, asked: bool }
@@ -78,7 +78,38 @@ fn passed(t: Option<std::time::SystemTime>) -> f32 { t.and_then(|t| t.elapsed().
 const REST: f32 = 3600.0;
 const NO: &str = "The user turned this connection down in RuForma Studio. Don't try again unless they ask you to.";
 
+type BuildResult=Result<(Editor,String,Option<String>),String>;
+struct Building { started:std::time::Instant, id:String, from:String, revision:u64, python:bool, replace:bool, rx:Receiver<BuildResult> }
+
+fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->BuildResult {
+    let before=if voxel {copy.scene.objects.iter().map(|o|(o.id,(o.mesh.clone(),o.mods.clone()))).collect()} else {std::collections::HashMap::new()};
+    let mut input=args.clone();
+    if voxel && input.is_object(){input["look"]=false.into();}
+    let args=&input;
+    let (t,i)=match agent::run(&mut copy,tool,args)? {
+        agent::Out::Text(t)=>(t,None),
+        agent::Out::Pic(t,i)=>(t,Some(i)),
+        agent::Out::Later(rx) if tool=="python"=>{
+            let d=rx.recv().map_err(|_|"Python stopped. Scene unchanged.")??;
+            let agent::Made::Scene(m,a)=d.what else{return Err("No Python model".into())};
+            let d=agent::python_now(&mut copy,&m,&a)?;
+            (d.text,d.image)
+        }
+        _=>return Err("Unexpected build result".into())
+    };
+    let t=if voxel && copy.dirty {
+        blocks::convert(&mut copy.scene,&before)?;
+        format!("{t} Voxel Engine 2.5 applied. Use look_around to inspect.")
+    }else{t};
+    if copy.dirty {let _=copy.frame();}
+    Ok((copy,t,i))
+}
+
 struct App {
+    scenes_open:bool,
+    download:Option<Receiver<Result<(PathBuf,String),String>>>,
+    last_build:String,
+    building:Option<Building>,
     stage: Stage,
     t0: f64,
     step: usize,
@@ -86,6 +117,8 @@ struct App {
     rd: Option<Arc<Mutex<render::Renderer>>>,
     ed: Editor,
     view: viewport::View,
+    cards: screens::Starters,
+    fullscreen: bool,
     panels: panels::Panels,
     side: bool,
     set: Settings,
@@ -105,7 +138,6 @@ struct App {
     media: media::Media,
     sun_drag: bool,
     find: String,
-    fps: Fps,
     fx: Option<Fx>,
     add_at: Option<egui::Pos2>,
     presses: std::collections::VecDeque<(egui::Modifiers, Key)>,
@@ -136,7 +168,7 @@ fn is_phone(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); known() |
 /// A phone on its side. The height is less still while the keyboard is up.
 fn is_side(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); if known() { return s.x > s.y; } s.y < 480.0 && s.x < 980.0 && s.x > s.y && s.x > 480.0 }
 #[derive(Clone, Copy, PartialEq)]
-enum Sheet { Menu(&'static str), Props }
+enum Sheet { Menu(&'static str), Props, Explorer }
 /// Every command there is, by group.
 const ALL: &str = "All tools";
 const GROUPS: [&str; 10] = ["Add", "Effects", "Object", "Modifiers", "Mesh", "Vertex & Edge", "Face & UV", "Select", "View", "File"];
@@ -162,7 +194,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fps: Default::default(), fx: Some(Fx::Boot), add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -171,7 +203,10 @@ impl App {
     fn rebind(mut self, ctx: &Context) -> Self { self.logo = Self::look(ctx); self.rd = None; self.step = 0; self.link = None; self.shot = None; self.media.forget(); self }
     /// Whether to keep working for the AI once the app is off the screen.
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
-    fn stays(&self) -> bool { self.set.link_on && !self.set.link_rest && self.stage != Stage::Loading }
+    fn stays(&self) -> bool {
+        #[cfg(target_os="android")]
+        if update::locked(){return false;}
+        self.set.link_on && !self.set.link_rest && self.stage != Stage::Loading }
     /// Runs a few times a second while the app is off the screen. Nothing here may touch the graphics chip. False once there is no reason to go on.
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     fn work(&mut self, ctx: &Context, now: f64) -> bool {
@@ -183,6 +218,7 @@ impl App {
         if !self.stays() || passed(self.away.asked) > if self.set.link_ok.is_empty() { REST / 4.0 } else { REST } { self.link = None; return false; }
         if passed(self.away.beat) > 5.0 { self.away.beat = t; self.mark(); }
         self.ed.now = now;
+        live::ON.store(false, std::sync::atomic::Ordering::Relaxed);
         self.agent(ctx, now);
         if let Some(s) = self.shot.take() {
             for _ in 0..400 { if !self.ed.cam.tick(0.05) { break; } }
@@ -193,7 +229,7 @@ impl App {
             match agent::jpeg(&i) { Ok(b) => self.reply(&s.id, true, "The 3D view in RuForma Studio.".into(), Some(b)), Err(e) => self.reply(&s.id, false, e, None) }
         }
         // The system may end the app at any time, so save soon after each change.
-        if MOBILE && self.ed.dirty && self.stage == Stage::Editor && self.away.save.is_some() && passed(self.away.save) > 3.0 { self.away.save = None; self.save(false); }
+        if MOBILE && self.ed.dirty && self.stage == Stage::Editor && self.away.save.is_some() && passed(self.away.save) > 3.0 { self.away.save = None; if self.save(false) { self.mark(); } else { self.away.save = t; } }
         true
     }
     /// Notes what is open and that the app is still alive, to pick up from if the phone ends it.
@@ -230,11 +266,11 @@ impl App {
     }
     /// The app is leaving the screen and may never come back, so keep the work.
     #[cfg(any(target_os = "android", target_os = "ios", test))]
-    fn pause(&mut self) { self.sound.music(false); self.away.left = Some(std::time::SystemTime::now()); if self.ed.modal.is_some() { self.ed.confirm(); } if !self.stays() { /* The system freezes the app next. Hanging up lets the server hold requests until it is back. */ self.link = None; } if self.ed.dirty && self.stage == Stage::Editor && self.ed.modal.is_none() { self.save(false); } self.mark(); }
+    fn pause(&mut self) { self.sound.music(0); self.away.left = Some(std::time::SystemTime::now()); if self.ed.modal.is_some() { self.ed.confirm(); } if !self.stays() { /* The system freezes the app next. Hanging up lets the server hold requests until it is back. */ self.link = None; } if self.ed.dirty && self.stage == Stage::Editor && self.ed.modal.is_none() { self.save(false); } self.mark(); }
     /// The phone's back button. False if there is nothing left to go back from.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn back(&mut self) -> bool {
-        if std::mem::take(&mut self.music_open) { return true; }
+        if std::mem::take(&mut self.music_open) || std::mem::take(&mut self.fullscreen) { return true; }
         if self.stage != Stage::Editor { return false; }
         if self.ask.is_some() { self.ask = None; }
         else if self.export.is_some() || self.search.is_some() || self.link_open || self.keys || self.ed.modal.is_some() { return true; }
@@ -260,15 +296,27 @@ impl App {
         if !self.music_open { return; }
         let mut open = true;
         let w = (ctx.screen_rect().width() - 40.0).min(400.0);
-        Window::new(RichText::new("Menu music").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(is_side(ctx)).max_height(ctx.screen_rect().height() - if is_side(ctx) { 60.0 } else { 0.0 }).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("Settings").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width(w);
             ui.add_space(4.0);
+            if ui.button("MCP server · Built-in or Cloudflare").clicked() {
+                self.link_open=true;
+                self.music_open=false;
+            }
+            ui.separator();
+            ui.heading("Music");
             let mut on = !self.set.no_music;
-            if ui.checkbox(&mut on, "Play music on the main menu").changed() { self.set.no_music = !on; self.set.save(); }
+            if ui.checkbox(&mut on, "Play background music on loop").changed() { self.set.no_music = !on; self.set.save(); }
+            let mut volume=self.set.project_volume.unwrap_or(25).min(100);
+            ui.label("Project and Play volume relative to the menu");
+            if ui.add_enabled(on,Slider::new(&mut volume,0..=100).suffix("%")).changed(){
+                self.set.project_volume=Some(volume);self.set.save();
+            }
+            if self.set.mute {ui.label("Sound is muted.");if ui.button("Unmute sound").clicked(){self.set.mute=false;self.set.save();}}
             ui.add_space(6.0);
-            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Playing RuForma Studio's own theme. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
+            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Default track · Phoenix by Netrum & Halvorsen. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
             let (mut del, mut edit) = (None, false);
-            let playing = self.sound.playing().1.filter(|_| on && self.stage == Stage::Menu);
+            let playing = self.sound.playing().1.filter(|_| self.set.music_level(self.stage,true)>0);
             ScrollArea::vertical().max_height((ctx.screen_rect().height() - 330.0).max(120.0)).show(ui, |ui| for (i, s) in self.set.songs.iter_mut().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
                 ui.painter().rect(r.shrink2(vec2(0.0, 3.0)), 5.0, BG, Stroke::new(1.0, if playing == Some(i) { DIM } else { LINE }), StrokeKind::Inside);
@@ -290,7 +338,7 @@ impl App {
             if let Some(i) = del { let s = self.set.songs.remove(i); self.send_songs(); if let Some(d) = files::songs() { let _ = std::fs::remove_file(d.join(s.file)); } edit = true; }
             if edit { self.set.save(); }
         });
-        self.music_open = open && !ctx.input(|i| i.key_pressed(Key::Escape));
+        self.music_open = self.music_open && open && !ctx.input(|i| i.key_pressed(Key::Escape));
         if !self.music_open { self.set.save(); }
     }
     /// "Now playing" slides in from the top like a phone notification whenever a song starts.
@@ -315,9 +363,10 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
+        self.ed.scene.sky.plain = self.cards.plain;
         self.ed.now = now;
         self.go(Stage::Editor, now);
         if s == Start::Vfx { self.ed.enter_vfx(); }
@@ -354,7 +403,7 @@ impl App {
         if self.ed.dirty && self.stage == Stage::Editor { self.ask = Some(a); } else { self.after(a, ctx, now); }
     }
     fn after(&mut self, a: After, ctx: &Context, now: f64) {
-        match a { After::Menu => { self.ed.dirty = false; self.go(Stage::Menu, now) } After::New(s) => self.start(s, now), After::Open(p) => self.open(&p, now), After::Quit => { self.quit_ok = true; ctx.send_viewport_cmd(ViewportCommand::Close); } }
+        match a { After::Menu => { self.ed.dirty = false; self.go(Stage::Menu, now) } After::Open(p) => self.open(&p, now), After::Quit => { self.quit_ok = true; ctx.send_viewport_cmd(ViewportCommand::Close); } }
     }
     fn run(&mut self, c: C, ctx: &Context, now: f64) {
         // Picked from the full list while in another mode: go where it works first.
@@ -367,19 +416,18 @@ impl App {
         if self.ed.anim && c == C::Delete && !self.time.sel.is_empty() { return self.time.delete(&mut self.ed); }
         if cmds::run(&mut self.ed, c, self.view.mouse) { return; }
         match c {
-            C::New => self.leave(After::New(Start::Empty), ctx, now),
+            C::New => self.leave(After::Menu, ctx, now),
             C::Open => files::pick(Pick::Open),
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
             C::Import => files::pick(Pick::Import),
-            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Glb, false, 1.0, 1500))),
+            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Rbxm, false, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
             C::AddMenu => self.add_at = Some(ctx.pointer_hover_pos().unwrap_or(ctx.screen_rect().center())),
-            C::Fps => { self.set.hide_fps ^= true; self.set.save(); }
             C::Sound => { self.set.mute ^= true; self.set.save(); let s = if self.set.mute { "Sounds off" } else { "Sounds on" }; self.ed.say(s); }
             C::Music => self.music_open = true,
             C::Link => self.link_open = !self.link_open,
-            C::Lighting => self.sun_open = !self.sun_open,
+            C::Lighting | C::Base | C::Shadows => {},
             C::Record => { self.sheet = None; self.media.film_open ^= true; },
             C::Sfx => { self.sheet = None; self.media.sounds_open ^= true; },
             C::AddRef => files::pick(Pick::Reference),
@@ -449,46 +497,71 @@ impl App {
 
         let phone = is_phone(ctx);
         let side = is_side(ctx);
+        if !typing && ctx.input(|i| i.key_pressed(Key::F11)) { self.fullscreen ^= true; }
+        if self.fullscreen && ctx.input(|i|i.key_pressed(Key::Escape)) {self.fullscreen=false;}
+        if self.fullscreen {self.sheet=None;}
+        let full=self.fullscreen;
         self.view.no_stick = phone && if side { typing } else { self.sheet.is_some() };
-        self.view.touch = phone || ctx.input(|i| i.any_touches());
+        self.view.touch = MOBILE || phone || ctx.input(|i| i.any_touches());
         let small = ctx.screen_rect().width() < 900.0;
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
-        if !(side && typing) { self.ribbon(ctx, &mut act); }
-        if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); }
-        self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1));
+        if !full && !(side && typing) { self.ribbon(ctx, &mut act); }
+        if !full { if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); } }
+        let was_playing=self.ed.anim&&self.ed.play;
+        self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1) * 2f32.powi(self.time.rate));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
-        if self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
-        if self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
+        if was_playing { scenes::sample(&mut self.ed.cam,&self.ed.scene.shots,self.ed.at); }
+        if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
+        if !full && self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
-        if wide && self.ed.mode != Mode::Object { SidePanel::left("rail").exact_width(70.0).resizable(false).frame(edge(Margin { left: 5, right: 5, top: 8, bottom: 8 })).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, false, false) { act = Some(c); }); }
-        let docks = self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
-        if docks {
-            SidePanel::left("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
+        let docks = !full && self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
+        if docks && self.panels.explorer_hidden {
+            SidePanel::right("restore explorer").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
+                if icon(ui,ph::FOLDER_OPEN,false,34.,"Restore Explorer").clicked(){self.panels.explorer_hidden=false;}
+            });
+        } else if docks {
+            SidePanel::right("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
         }
         self.panels.split = true;
-        SidePanel::right("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
+        if docks && self.panels.props_hidden {
+            SidePanel::left("restore props").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
+                if icon(ui,ph::SLIDERS_HORIZONTAL,false,34.,"Restore Properties").clicked(){self.panels.props_hidden=false;}
+            });
+        } else if docks {
+        SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show(ctx, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
+        }
+        if !full && wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
+            SidePanel::left("viewport tools").exact_width(48.0).resizable(false)
+                .frame(edge(Margin::symmetric(4,6))).show(ctx, |ui| {
+                    if let Some(c)=self.view.rail(ui,&mut self.ed,false,true){act=Some(c);}
+                });
+        }
         CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
             let r = ui.available_rect_before_wrap();
             self.view_rect = r;
             let free = !typing && self.search.is_none();
+            let connected=self.set.link_on && self.link.as_ref().is_some_and(|l|l.state()==link::State::On);
+            self.view.guests.retain(connected,&self.set.link_ok,now);
+            self.view.guests.hidden=self.shot.is_some();
             if let Some(c) = self.view.show(ui, &mut self.ed, &self.rd, free) { act = Some(c); }
+            if full {
+                Area::new(Id::new("leave full")).order(Order::Foreground).fixed_pos(r.left_top()+vec2(14.,12.)).show(ctx,|ui|{
+                    if btn(ui,"Exit fullscreen").clicked() {self.fullscreen=false;}
+                });
+                return;
+            }
             self.chrome(ctx, r, now);
-            let p = ui.painter().with_clip_rect(r);
-            if !self.set.hide_fps { self.fps.draw(&p, if phone { r.min + vec2(14.0, 12.0) } else { r.right_bottom() - vec2(74.0, 28.0) }); }
-            if !phone { for (k, at, al) in [(0, r.left_top() + vec2(12.0, 12.0), Align2::LEFT_TOP), (1, r.right_top() + vec2(-12.0, 12.0), Align2::RIGHT_TOP)] {
-                if k == 0 && self.ed.mode == Mode::Sculpt { continue; }
-                Area::new(Id::new(("viewbar", k))).order(Order::Middle).pivot(al).fixed_pos(at).show(ctx, |ui| egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(3).show(ui, |ui| self.viewbar(ui, k == 1, &mut act)));
-            } }
             if self.sheet.is_none() || !phone { self.panels.last_op(ctx, &mut self.ed, r); }
         });
         if let Some(p) = self.add_at {
             let r = egui::Area::new(egui::Id::new("add_at")).order(egui::Order::Foreground).fixed_pos(p).constrain(true).show(ctx, |ui| egui::Frame::popup(ui.style()).show(ui, |ui| self.menu_items(ui, "Add", &mut act)));
             if act.is_some() || r.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(Key::Escape)) { self.add_at = None; }
         }
-        self.sun_window(ctx);
+
         self.media.windows(ctx, &mut self.ed, self.view_rect, phone);
         self.sheets(ctx, now, &mut act);
+        if !full {scenes::panel(ctx,&mut self.ed,&mut self.scenes_open);}
         if let Some(c) = act {
             self.fx = Some(match c { C::Search | C::AddMenu | C::Export | C::Link | C::Keys => Fx::Open, C::Tab | C::Sculpt | C::ObjMode => Fx::Toggle, _ => Fx::Click });
             self.run(c, ctx, now);
@@ -567,7 +640,7 @@ impl App {
         }); });
     }
     /// Is this toggle on?
-    fn live(&self, c: C) -> bool { match c { C::Fps => !self.set.hide_fps, C::Sound => !self.set.mute, C::Music => !self.set.no_music, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Grid => self.ed.grid, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
+    fn live(&self, c: C) -> bool { match c { C::Sound => !self.set.mute, C::Music => self.music_open, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
 
     /// Phone chrome: modes on top; tools, five big buttons and a pull-up sheet within thumb reach.
     fn phone_bars(&mut self, ctx: &Context, act: &mut Option<C>) {
@@ -576,7 +649,7 @@ impl App {
         let (vfx, tools) = (self.ed.vfx, match self.ed.mode { Mode::Edit => "Mesh", _ => "Object" });
         let mut nav = |ui: &mut Ui| {
             let r = ui.max_rect();
-            let l = [(ph::PLUS, "Add", Sheet::Menu(if vfx { "Effects" } else { "Add" })), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Properties", Sheet::Props), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
+            let l = [(ph::PLUS, "Add", Sheet::Menu(if vfx { "Effects" } else { "Add" })), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Props", Sheet::Props), (ph::FOLDER_OPEN, "Explorer", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
             let k = l.len() as f32;
             let z = if side { vec2(r.width(), r.height() / k) } else { vec2(r.width() / k, r.height()) };
             for (i, (g, n, s)) in l.into_iter().enumerate() {
@@ -593,7 +666,7 @@ impl App {
         if side {
             if !typing {
                 SidePanel::right("nav side").exact_width(72.0).resizable(false).frame(bar(0)).show(ctx, |ui| nav(ui));
-                SidePanel::left("tools side").exact_width(70.0).resizable(false).frame(egui::Frame::new().fill(BG).inner_margin(5)).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, true, true) { *act = Some(c); });
+                SidePanel::left("tools side").exact_width(50.0).resizable(false).frame(egui::Frame::new().fill(BG).inner_margin(5)).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, true, true) { *act = Some(c); });
             }
         } else {
             TopBottomPanel::bottom("nav").exact_height(62.0).frame(bar(0)).show(ctx, |ui| nav(ui));
@@ -602,7 +675,8 @@ impl App {
         if let Some(s) = self.sheet {
             let k = ease(since(ctx, Id::new("sheet")) / 0.2).max(0.05);
             let mut body = |ui: &mut Ui| match s {
-                Sheet::Props => { ui.add_space(8.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
+                Sheet::Explorer => { self.panels.explorer_hidden=false; self.panels.explorer(ui, &mut self.ed); if self.panels.explorer_hidden {self.sheet=None;self.panels.explorer_hidden=false;} }
+                Sheet::Props => { if btn(ui,"-  Minimize Properties").clicked() {self.sheet=None;} ui.add_space(4.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
                 Sheet::Menu(m) => {
                     let l: &[&'static str] = match (m, self.ed.mode) { (ALL, _) => &[ALL], ("File" | "Edit", _) => &["File", "Edit"], ("View" | "Select", _) => &["View", "Select"], ("Add" | "Effects", _) => &["Add", "Effects"], (_, Mode::Edit) => &["Mesh", "Vertex & Edge", "Face & UV"], _ => &["Object", "Modifiers"] };
                     ui.add_space(8.0);
@@ -611,7 +685,7 @@ impl App {
                 }
             };
             let full = ctx.screen_rect().size();
-            if side { SidePanel::right("sheet side").exact_width((full.x * 0.42).clamp(260.0, 360.0)).resizable(false).frame(bar(12)).show(ctx, |ui| body(ui)); }
+            if side { (if s == Sheet::Props { SidePanel::left("props side") } else { SidePanel::right("sheet side") }).exact_width((full.x * 0.42).clamp(260.0, 360.0)).resizable(false).frame(bar(12)).show(ctx, |ui| body(ui)); }
             else { TopBottomPanel::bottom("sheet").exact_height(full.y * 0.42 * k).frame(bar(12)).show(ctx, |ui| body(ui)); }
             if act.is_some() && !matches!(s, Sheet::Props | Sheet::Menu("View" | ALL)) { self.sheet = None; }
         }
@@ -649,7 +723,6 @@ impl App {
                 ui.add(Separator::default().vertical().spacing(9.0));
                 if icon(ui, ph::SCAN, ed.xray, 32.0, "X-ray (Alt Z)").clicked() { ed.xray = !ed.xray; }
                 if icon(ui, ph::POLYGON, ed.wire, 32.0, "Show wires").clicked() { ed.wire = !ed.wire; }
-                if icon(ui, ph::GRID_FOUR, ed.grid, 32.0, "Grid").clicked() { ed.grid = !ed.grid; }
                 if icon(ui, ph::PERSPECTIVE, !ed.cam.ortho, 32.0, "Perspective (5)").clicked() { ed.cam.ortho = !ed.cam.ortho; }
                 if icon(ui, ph::CORNERS_OUT, false, 32.0, "Frame selected (.)").clicked() { *act = Some(C::FrameSel); }
             }
@@ -804,18 +877,20 @@ impl App {
         if let Some((mut f, mut only, mut k, mut tris)) = self.export.take() {
             let (mut open, mut go) = (true, false);
             let any = !self.ed.sel.is_empty();
-            win("Export").open(&mut open).show(ctx, |ui| {
+            win("Download model").vscroll(true).open(&mut open).show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width() - 40.0).min(430.0));
                 ui.add_space(4.0);
                 if let Some(x) = segments(ui, "fmt", f, &io::Fmt::ALL.into_iter().chain(self.ed.scene.car.is_some().then_some(io::Fmt::Luau)).map(|f| (f, f.ext().to_uppercase(), "")).collect::<Vec<_>>(), 34.0) { f = x; }
                 ui.add_space(4.0);
                 ui.add(Label::new(RichText::new(f.about()).color(DIM)).wrap());
                 ui.add_space(6.0);
+                let count: usize = self.ed.scene.objects.iter().filter(|o| if only && any {self.ed.sel.contains(&o.id)} else {o.visible}).map(|o| o.mesh.tri_count()).sum();
+                ui.label(format!("{count} triangles before modifiers"));
                 ui.add_enabled(any, Checkbox::new(&mut only, "Selected objects only"));
                 ui.horizontal(|ui| { ui.label("Scale"); ui.add(DragValue::new(&mut k).speed(0.01).range(0.0001..=10000.0)); });
                 if matches!(f, io::Fmt::Rbxm | io::Fmt::Rbxmx) {
-                    ui.horizontal(|ui| { ui.label("Max triangles per object"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
-                    ui.add(Label::new(RichText::new("Roblox files can't hold custom meshes, so edited shapes are rebuilt from wedges. For real meshes, export GLB and bring it in with Studio's 3D importer.").color(DIM)).wrap());
+                    ui.horizontal(|ui| { ui.label("Total source triangles"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
+                    ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose GLB for textured meshes.").color(DIM)).wrap());
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| if primary(ui, "Choose where to save").clicked() { go = true; });
@@ -825,7 +900,19 @@ impl App {
             if go {
                 let name = self.ed.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or("model".into());
                 if let Some(p) = files::target(&name, f.ext()) {
-                    match io::export(&self.ed.scene, &p, f, &io::ExportOpts { only: (only && any).then(|| self.ed.sel.clone()), scale: k, max_tris: tris as usize }) { Ok(s) => { files::written(&p); self.export = None; self.ed.say(format!("Exported {s}")); } Err(e) => self.ed.err(format!("Export failed. {e}")) }
+                    if self.download.is_none() {
+                        let scene=self.ed.scene.clone();
+                        let opts=io::ExportOpts{only:(only&&any).then(||self.ed.sel.clone()),scale:k,max_tris:tris as usize};
+                        let (tx,rx)=channel();
+                        let wake=ctx.clone();
+                        self.export=None;
+                        self.download=Some(rx);
+                        let _=std::thread::Builder::new().name("download".into()).stack_size(16<<20).spawn(move||{
+                            let result=io::export(&scene,&p,f,&opts).map(|s|(p,s));
+                            let _=tx.send(result);
+                            wake.request_repaint();
+                        });
+                    }
                 }
             }
         }
@@ -844,21 +931,101 @@ impl App {
     /// Is the user looking at the scene?
     fn watching(&self) -> bool { self.stage == Stage::Editor && !self.away.on && !self.ed.anim }
     /// Requests from ChatGPT, Claude, Gemini or any other AI, relayed by the user's Cloudflare Worker.
+    // Called after applying a change, including deferred Python and reference jobs.
+    // Commit the project before acknowledging a background build to the client.
+    fn ai_checkpoint(&mut self) {
+        self.away.done += 1;
+        if self.away.on && self.stage == Stage::Editor && self.ed.dirty && self.ed.modal.is_none() {
+            if MOBILE || cfg!(test) && self.ed.path.is_some() {
+                if self.save(false) {
+                    self.mark();
+                    self.away.save = None;
+                } else {
+                    files::report("Background save failed. Check available storage.");
+                    self.away.save = Some(std::time::SystemTime::now());
+                }
+            }
+        }
+    }
+    fn finish_build(&mut self,ctx:&Context) {
+        let Some(mut job)=self.building.take() else{return};
+        let done=match job.rx.try_recv(){
+            Ok(r)=>r,
+            Err(TryRecvError::Empty)=>{
+                if !job.id.is_empty() && job.started.elapsed().as_secs()>=28 {
+                    self.reply(&job.id,true,"Still processing, not completed. Do not repeat this build. Poll get_scene in 5 seconds and inspect last_build.".into(),None);
+                    job.id.clear();
+                }
+                self.building=Some(job); ctx.request_repaint_after(std::time::Duration::from_millis(40)); return; }
+            Err(_)=>Err("Build worker stopped. Scene unchanged.".into()),
+        };
+        if !self.set.link_on || !self.set.link_ok.contains(&job.from) || job.revision!=self.ed.revision || self.ed.modal.is_some() || self.stage!=Stage::Editor || self.ed.stroke.is_some() || self.ed.ride.is_some() {
+            self.last_build="Discarded because project or connection changed".into();
+            if !job.id.is_empty(){self.reply(&job.id,false,self.last_build.clone(),None);}
+            self.held.clear();
+            return;
+        }
+        match done {
+            Ok((mut result,t,i))=>{
+                if result.dirty {
+                    let empty=self.ed.scene.objects.is_empty();
+                    let (anim,playing)=(result.anim || self.ed.anim,result.play || self.ed.play);
+                    result.leave_anim();
+                    self.ed.leave_anim();
+                    if job.replace {self.ed.undo(); self.ed.toast.pop();}
+                    self.ed.push(if job.python {"AI Python"}else{"AI Build"});
+                    self.ed.set_mode(Mode::Object);
+                    self.ed.use_geometry(&mut result);
+                    self.ed.scene=result.scene;
+                    self.ed.sel=result.sel;
+                    if job.python {self.ed.script=result.script;}
+                    if empty {self.ed.frame_all();}
+                    if anim {self.ed.enter_anim(); self.ed.play=playing;}
+                    if result.vfx {self.ed.enter_vfx(); self.ed.fx_play=true;}
+                    self.ed.say("AI changed the scene");
+                    self.ai_checkpoint();
+                }
+                self.last_build="Completed".into();
+                if !job.id.is_empty(){self.reply(&job.id,true,t,i);}
+            }
+            Err(e)=>{
+                self.last_build=format!("Failed. {}",e.chars().take(500).collect::<String>());
+                self.ed.err("Build stopped. Open AI for details.");
+                if !job.id.is_empty(){self.reply(&job.id,false,e,None);}
+            }
+        }
+    }
     fn agent(&mut self, ctx: &Context, now: f64) {
+        self.finish_build(ctx);
         if self.set.link_on && self.link.is_none() && !self.set.link_host.is_empty() { self.link = Some(link::Link::start(&self.set.link_host, &self.set.link_key, ctx.clone())); }
         if !self.set.link_on { self.link = None; self.knocks.clear(); self.held.clear(); }
-        if self.stage == Stage::Loading { return; }
+        if self.stage == Stage::Loading || self.cards.choosing.is_some() { return; }
         while let Some(q) = self.link.as_ref().and_then(|l| l.next()) {
             if !self.set.link_ok.contains(&q.from) && self.refused.0 == q.from && now - self.refused.1 < 20.0 { self.reply(&q.id, false, NO.into(), None); continue; }
             if !self.set.link_ok.contains(&q.from) && !self.knocks.iter().any(|k| k.0 == q.from) { self.knocks.truncate(4); self.knocks.push((q.from.clone(), now)); self.sound.play(Fx::Open, now); }
             self.away.asked = Some(std::time::SystemTime::now());
             if q.tool != "connect" { self.held.push_back(q); }
+            else if self.set.link_ok.contains(&q.from) { self.view.guests.visit(&q.from,now,vec![]); }
         }
         // Nothing an AI asks for runs before the user says yes to it.
         for q in std::mem::take(&mut self.held) {
             if !self.set.link_ok.contains(&q.from) {
                 if q.at.elapsed().as_secs() < 24 { self.held.push_back(q); ctx.request_repaint_after(std::time::Duration::from_secs(1)); }
                 else { self.reply(&q.id, false, "RuForma Studio is asking the user to approve this connection. Ask them to tap Approve in RuForma Studio, then try again. Nothing was changed.".into(), None); }
+                continue;
+            }
+            if q.tool=="get_scene" && (self.building.is_some() || !self.last_build.is_empty()) {
+                if let Ok(agent::Out::Text(t))=agent::run(&mut self.ed,"get_scene",&q.args){
+                    if let Ok(mut v)=serde_json::from_str::<serde_json::Value>(&t) {
+                        v["last_build"]=if self.building.is_some(){"Processing. Do not resubmit.".into()}else{self.last_build.clone().into()};
+                        self.reply(&q.id,true,v.to_string(),None);
+                        continue;
+                    }
+                }
+            }
+            if self.building.is_some() {
+                if q.at.elapsed().as_secs()<30 && self.held.len()<8 {self.held.push_back(q);}
+                else {self.reply(&q.id,false,"Build busy. Retry after checking the scene.".into(),None);}
                 continue;
             }
             if self.stage == Stage::Menu { self.start(Start::Empty, now); }
@@ -870,26 +1037,62 @@ impl App {
                 self.media.reference(ctx, Some(q.id), name, move || if b.is_empty() { use base64::Engine; let d = d.unwrap_or_default(); base64::engine::general_purpose::STANDARD.decode(d.rsplit(',').next().unwrap_or("").trim()).map_err(|_| "data must be the file in base64".into()) } else { Ok(b) });
                 continue;
             }
+            if MOBILE && matches!(q.tool.as_str(), "build" | "script" | "python" | "record_video") && self.media.filming() {
+                self.reply(&q.id, false, "Another model or video is still processing. Wait for it to finish before editing.".into(), None);
+                continue;
+            }
+            if (self.set.voxel || MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"python") {
+                if self.ed.modal.is_some() || self.ed.ride.is_some() || self.ed.stroke.is_some() {
+                    self.reply(&q.id,false,"Finish the active edit first.".into(),None);
+                    continue;
+                }
+                let python=q.tool=="python";
+                self.last_build="Processing".into();
+                let replace=python && self.ed.script.1 && q.args["edit"].as_array().is_some_and(|a|!a.is_empty());
+                let voxel=self.set.voxel;
+                let copy=self.ed.build_copy(python);
+                let (tx,rx)=channel();
+                let (id,tool,args)=(q.id,q.tool,q.args);
+                self.view.guests.visit(&q.from,now,vec![]);
+                let redraw=ctx.clone();
+                let _=std::thread::Builder::new().name("build".into()).stack_size(16<<20).spawn(move || {
+                    let _=tx.send(model_job(copy,&tool,&args,voxel));
+                    redraw.request_repaint();
+                });
+                self.building=Some(Building{started:std::time::Instant::now(),id,from:q.from,revision:self.ed.revision,python,replace,rx});
+                ctx.request_repaint();
+                continue;
+            }
             let had = self.ed.have();
-            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else { agent::run(&mut self.ed, &q.tool, &q.args) };
+            let mut route=vec![];
+            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else if q.tool=="screenshot" && q.args["view"].as_str().is_some_and(|v|v!="current") {
+                let args=serde_json::json!({"views":[q.args["view"]],"time":q.args["time"]});
+                agent::run_tracked(&mut self.ed,"look_around",&args,&mut route)
+            } else { agent::run_tracked(&mut self.ed,&q.tool,&q.args,&mut route) };
+            if r.is_ok() {self.view.guests.visit(&q.from,now,route);}
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
-                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.away.done += 1; self.away.save = Some(std::time::SystemTime::now()); }
+                    if !(q.tool=="scenes" && q.args["action"]!="set" && q.args["action"]!="clear") && !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.ai_checkpoint(); }
                     if self.watching() && (q.tool == "build" || q.tool == "script") { self.ed.reveal(&had); }
                     if q.tool == "build" || q.tool == "script" || q.tool == "python" { self.ed.say("AI changed the scene"); }
                     self.reply(&q.id, true, s, i);
                 }
                 Ok(agent::Out::Shot) if self.shot.is_none() => self.shot = Some(Shot { id: q.id, at: now + 0.7, asked: false }),
                 Ok(agent::Out::Shot) => self.reply(&q.id, false, "Another picture is being taken. Try again.".into(), None),
-                Ok(agent::Out::Later(rx)) => self.media.wait(q.id, rx, true),
+                Ok(agent::Out::Later(rx)) => {
+                    if q.tool == "python" { self.media.python_pending = true; }
+                    self.media.wait(q.id, rx, matches!(q.tool.as_str(), "python" | "record_video"));
+                },
                 Err(e) => self.reply(&q.id, false, e, None),
             }
         }
         let on = self.watching();
         live::ON.store(on, std::sync::atomic::Ordering::Relaxed);
         if !on && self.ed.live.on() { self.ed.live.stop(); }
-        for (id, ok, t, i) in self.media.poll(ctx, &mut self.ed) { self.reply(&id, ok, t, i); }
+        let results = self.media.poll(ctx, &mut self.ed);
+        if self.ed.dirty && self.media.applied { self.ai_checkpoint(); }
+        for (id, ok, t, i) in results { self.reply(&id, ok, t, i); }
         if on && self.ed.live.tick(now) { self.ed.keep_up(); }
         if self.ed.live.on() { ctx.request_repaint(); } else if on && self.media.busy() { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
         match (&mut self.ed.ride, &self.road, self.set.mute || self.away.on) {
@@ -933,7 +1136,7 @@ impl App {
         let Some(yes) = yes else { return };
         self.knocks.remove(0);
         if let Some(n) = self.knocks.first_mut() { n.1 = now; }
-        if yes { self.ed.say(format!("{who} connected")); self.set.link_ok.push(who); self.set.save(); }
+        if yes { self.view.guests.visit(&who,now,vec![]); self.ed.say(format!("{who} connected")); self.set.link_ok.push(who); self.set.save(); }
         else {
             for q in std::mem::take(&mut self.held) { if q.from == who { self.reply(&q.id, false, NO.into(), None); } else { self.held.push_back(q); } }
             self.refused = (who, now);
@@ -946,21 +1149,79 @@ impl App {
         if !self.link_open { return; }
         let mut open = true;
         if self.set.link_key.is_empty() { self.set.link_key = link::new_key(); }
-        Window::new(RichText::new("Connect an AI").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(is_side(ctx)).max_height(ctx.screen_rect().height() - if is_side(ctx) { 60.0 } else { 0.0 }).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("AI connections").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 40.0).min(460.0));
             ui.add_space(4.0);
-            for (n, s) in ["Tap Copy link.", "In ChatGPT, Claude or Gemini, open the settings, find Connectors or Apps, and add a custom one. Paste the link there.", if MOBILE { "Ask the AI to connect, then come back here and tap Approve." } else { "Ask the AI to build something." }, if MOBILE && !self.set.link_rest { "Ask it to build. You can leave RuForma Studio, and it keeps building in the background." } else if MOBILE { "Ask it to build, then switch back here right away." } else { "Tap Approve when RuForma Studio asks." }].iter().enumerate() {
-                ui.horizontal_top(|ui| { ui.label(RichText::new(format!("{}", n + 1)).font(bold(14.0)).color(Color32::WHITE)); ui.add(Label::new(RichText::new(*s).color(DIM)).wrap()); });
+            if self.stage==Stage::Editor {
+                ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
+                ui.horizontal_wrapped(|ui|{
+                    for lang in [scene::Language::Auto,scene::Language::Python,scene::Language::Rhai]{
+                        if ui.selectable_label(lang==self.ed.scene.language,lang.title()).clicked() && self.ed.scene.language!=lang{
+                            self.ed.push("Change language");
+                            self.ed.scene.language=lang;
+                        }
+                    }
+                });
+                ui.label("Auto accepts Python and Rhai. The build tool works in every project.");
+                if !self.last_build.is_empty(){
+                    ui.add(Label::new(format!("Last AI build · {}",self.last_build)).wrap());
+                    if self.last_build.starts_with("Failed") && ui.button("Copy build error").clicked(){ctx.copy_text(self.last_build.clone());}
+                }
             }
-            ui.add_space(10.0);
+            let form = Id::new("worker setup");
+            let active = self.set.link_host != link::HOST;
+            let (mut custom,mut address) = ctx.data(|d|d.get_temp::<(bool,String)>(form))
+                .unwrap_or_else(||(active,if active {self.set.link_host.clone()} else {self.set.saved_worker.clone()}));
+            ui.label(RichText::new("MCP SERVER").font(bold(12.)).color(RED));
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut custom,false,"Built-in");
+                ui.selectable_value(&mut custom,true,"My Cloudflare Worker");
+            });
+            if custom {
+                ui.label("1. Sign in to Cloudflare and connect your GitHub account.");
+                ui.hyperlink_to("Deploy on Cloudflare","https://deploy.workers.cloudflare.com/?url=https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp");
+                ui.label("2. If importing manually, choose app-build-1.0.13 and set the root directory to mcp. Keep both Durable Object bindings.");
+                ui.label("3. Paste the deployed workers.dev URL below and switch server. Copy the new private MCP link into your AI.");
+                ui.hyperlink_to("Worker source and setup guide","https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp");
+                ui.add(TextEdit::singleline(&mut address).hint_text("https://my-studio.account.workers.dev").desired_width(f32::INFINITY).margin(vec2(8.,7.)));
+            }
+            ctx.data_mut(|d| d.insert_temp(form,(custom,address.clone())));
+            let next = if custom {link::worker(&address)} else {Ok(link::HOST.to_owned())};
+            if let Err(e) = &next { ui.label(RichText::new(e.as_str()).color(HOT)); }
+            let pending = next.as_ref().ok() != Some(&self.set.link_host);
+            if pending {
+                ui.add(Label::new("Switching stops pending builds, clears approvals and creates a new private link. Copy it into your AI after switching.").wrap());
+                if ui.add_enabled_ui(next.is_ok(),|ui|primary(ui,"Switch and connect")).inner.clicked() {
+                    if let Ok(host)=next {
+                        if host!=link::HOST {self.set.saved_worker=host.clone();}
+                        else if self.set.link_host!=link::HOST {self.set.saved_worker=self.set.link_host.clone();}
+                        self.set.link_on=true;
+                        self.link=None;
+                        self.building=None;
+                        self.last_build.clear();
+                        self.refused=Default::default();
+                        self.set.link_host=host;
+                        self.set.link_key=link::new_key();
+                        self.set.link_ok.clear();
+                        self.knocks.clear();
+                        self.held.clear();
+                        self.set.save();
+                        ctx.data_mut(|d|d.remove::<(bool,String)>(form));
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("ACTIVE SERVER").font(bold(12.)).color(RED));
+            ui.add(Label::new(self.set.link_host.as_str()).wrap());
             let base = link::base(&self.set.link_host);
             ui.horizontal(|ui| {
-                if ui.add_enabled_ui(base.is_ok(), |ui| primary(ui, "Copy link")).inner.clicked() { if let Ok(b) = &base { ctx.copy_text(format!("{}/mcp/{}", b.replacen("ws", "http", 1), self.set.link_key)); self.set.link_on = true; self.set.save(); self.ed.say("Link copied"); } }
+                if ui.add_enabled_ui(!pending && base.is_ok(), |ui| primary(ui, "Copy link")).inner.clicked() { if let Ok(b) = &base { ctx.copy_text(format!("{}/mcp/{}", b.replacen("ws", "http", 1), self.set.link_key)); self.set.link_on = true; self.set.save(); self.ed.say("Link copied"); } }
                 if btn(ui, "New link").on_hover_text("The old link stops working").clicked() { self.set.link_key = link::new_key(); self.set.link_ok.clear(); self.knocks.clear(); self.held.clear(); self.link = None; self.set.save(); self.ed.say("New link made. The old one no longer works"); }
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if self.set.link_on { if btn(ui, "Disconnect").clicked() { self.set.link_on = false; self.set.save(); } } else if ui.add_enabled_ui(base.is_ok(), |ui| btn(ui, "Connect")).inner.clicked() { self.set.link_on = true; self.link = None; self.set.save(); }
+                if self.set.link_on { if btn(ui, "Disconnect").clicked() { self.set.link_on = false; self.set.save(); } } else if ui.add_enabled_ui(!pending && base.is_ok(), |ui| btn(ui, "Connect")).inner.clicked() { self.set.link_on = true; self.link = None; self.set.save(); }
                 let (c, s) = match (self.set.link_on, self.link.as_ref().map(|l| l.state())) { (false, _) => (DIM, match &base { Err(e) => e.clone(), _ => "Off".into() }), (_, Some(link::State::On)) => (AXIS[1], "Online".into()), (_, Some(link::State::Failed(e))) => (HOT, e), _ => (DIM, "Connecting".into()) };
                 let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.0, c);
@@ -971,7 +1232,11 @@ impl App {
                 if ui.checkbox(&mut on, "Build in the background").changed() { self.set.link_rest = !on; self.set.save(); }
                 ui.add(Label::new(RichText::new("Uses some battery. Stops after an hour without a request.").color(DIM)).wrap());
             }
-            if MOBILE { if let Some(r) = files::settings().and_then(|f| std::fs::read_to_string(f.with_file_name("report.txt")).ok()) { if btn(ui, "Copy problem report").clicked() { ctx.copy_text(r); self.ed.say("Report copied"); } } }
+            if MOBILE { if let Some(r) = files::settings().and_then(|f| {
+                let exit = std::fs::read_to_string(f.with_file_name("last-exit.txt")).unwrap_or_default();
+                let log = std::fs::read_to_string(f.with_file_name("report.txt")).unwrap_or_default();
+                (!exit.is_empty() || !log.is_empty()).then(|| format!("{exit}{log}"))
+            }) { if btn(ui, "Copy problem report").clicked() { ctx.copy_text(r); self.ed.say("Report copied"); } } }
             if !self.set.link_ok.is_empty() {
                 ui.add_space(8.0);
                 ui.separator();
@@ -982,13 +1247,16 @@ impl App {
             }
             ui.add_space(8.0);
             ui.separator();
-            ui.label("Server");
-            let e = ui.add_enabled(!self.set.link_on, TextEdit::singleline(&mut self.set.link_host).hint_text(link::HOST).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-            if e.lost_focus() { if self.set.link_host.trim().is_empty() { self.set.link_host = link::HOST.into(); } self.set.save(); }
-            ui.add(Label::new(RichText::new("Keep your link private.").color(DIM)).wrap());
+            ui.add(Label::new("Copy the link into your AI’s MCP settings. Ask it to connect, then approve the request here. Keep your link private.").wrap());
+            ui.collapsing("AI modeling workflow",|ui| {
+                let brief = "Use get_scene first. Fly your named cube with look_around using from and at in Z-up coordinates. Build in small batches with the available RuForma tools, Z up. Keep each part in world space. Use names like Vehicle/Body/Door for Roblox grouping. Budget under 20,000 source triangles total, check modifiers, materials, and placement with get_scene and screenshots. Ask before replacing existing work.";
+                ui.add(Label::new(brief).wrap());
+                if btn(ui,"Copy modeling instructions").clicked() {ctx.copy_text(brief.to_owned());}
+            });
             ui.add_space(4.0);
         });
         self.link_open = open && !ctx.input(|i| i.key_pressed(Key::Escape));
+        if !self.link_open {ctx.data_mut(|d|d.remove::<(bool,String)>(Id::new("worker setup")));}
     }
 }
 
@@ -1004,10 +1272,15 @@ impl App {
     fn frame(&mut self, ctx: &Context, gl: &Arc<egui_glow::glow::Context>) {
         let now = ctx.input(|i| i.time);
         if self.t0 < 0.0 { self.t0 = now; }
+        #[cfg(target_os="android")]
+        if update::gate(ctx,self.stage==Stage::Loading){
+            self.sound.music(0);
+            self.link=None;
+            if self.ed.dirty && self.ed.modal.is_none() && self.stage==Stage::Editor {self.save(false);}
+            return;
+        }
         self.welcome();
-        self.fps.tick(now);
-        // A live counter needs live frames; let the machine rest when the window is in the background.
-        if self.stage == Stage::Editor && !self.set.hide_fps && ctx.input(|i| i.focused) { ctx.request_repaint(); }
+        self.sound.music(self.set.music_level(self.stage,ctx.input(|i|i.focused)));
         let toasts = self.ed.toast.last().map(|t| t.2);
         let t = (now - self.t0) as f32;
         // The renderer compiles behind the loading screen, once its first frames are up.
@@ -1030,23 +1303,27 @@ impl App {
         match self.stage {
             Stage::Loading => {
                 let ready = self.rd.is_some() || self.step >= 1000;
-                let skip = t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
+                let skip = self.set.intro_seen && t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
                 let logo = self.logo.id();
                 let mut fin = false;
-                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }));
+                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }, self.set.intro_seen));
+                #[cfg(target_os="android")]
+                if update::locked(){return;}
                 if fin || skip {
+                    if !self.set.intro_seen { self.set.intro_seen=true; self.set.save(); }
                     self.go(Stage::Menu, now);
                     self.reopen(now);
                 }
             }
             Stage::Menu => {
                 let mut a = None;
-                full.show(ctx, |ui| a = screens::menu(ui, self.logo.id(), t, &self.set.recent));
+                full.show(ctx, |ui| a = screens::menu(ui, self.logo.id(), t, &self.set.recent, &mut self.cards, &self.rd));
                 match a {
-                    Some(MenuAct::New(s)) => self.start(s, now),
+                    Some(MenuAct::New(s,language)) => {self.start(s, now); self.ed.scene.language=language;},
                     Some(MenuAct::Open) => self.run(C::Open, ctx, now),
                     Some(MenuAct::Import) => self.run(C::Import, ctx, now),
                     Some(MenuAct::Recent(p)) => self.open(Path::new(&p), now),
+                    Some(MenuAct::Settings) => self.music_open=true,
                     Some(MenuAct::Link) => self.link_open = true,
                     Some(MenuAct::About) => about::open(ctx),
                     Some(MenuAct::Update) => update::check(ctx),
@@ -1061,10 +1338,31 @@ impl App {
                 if a > 0.0 { ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("fade"))).rect_filled(ctx.screen_rect(), 0.0, Color32::from_black_alpha((a * 255.0) as u8)); ctx.request_repaint(); }
             }
         }
-        self.agent(ctx, now);
-        if self.stage == Stage::Editor { self.link_window(ctx); }
+        if self.stage != Stage::Loading { self.agent(ctx, now); }
+        if self.stage != Stage::Loading { self.link_window(ctx); }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
+        if self.stage!=Stage::Loading {
+            if !self.fullscreen { presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None}); }
+
+        }
+        self.music_window(ctx);
+        if let Some(rx)=self.download.take(){
+            match rx.try_recv(){
+                Ok(Ok((path,msg)))=>{files::written(&path);self.ed.say(format!("Exported {msg}"));}
+                Ok(Err(e))=>self.ed.err(format!("Export failed. {e}")),
+                Err(TryRecvError::Disconnected)=>self.ed.err("Export stopped. Try a smaller selection."),
+                Err(TryRecvError::Empty)=>{
+                    self.download=Some(rx);
+                    egui::Modal::new(Id::new("exporting")).show(ctx,|ui|{
+                        ui.set_width(230.);
+                        ui.horizontal(|ui|{ui.spinner();ui.heading("Preparing download");});
+                        ui.label("Packaging geometry and materials…");
+                    });
+                    ctx.request_repaint();
+                }
+            }
+        }
         self.sounds(ctx, now, toasts);
     }
 }
@@ -1122,7 +1420,44 @@ mod away {
     use tungstenite::Message;
     /// Stands in for the server and an AI that builds and looks while the app is off the screen.
     #[test]
-    fn builds_off_the_screen() {
+    fn studio_language_and_python_build(){
+        let mut s=Scene::default();
+        s.language=scene::Language::Python;
+        let py=serde_json::json!({"code":"import bpy\nbpy.ops.mesh.primitive_cube_add(location=(1,2,3))","look":false});
+        let (ed,_,_)=model_job(Editor::new(s),"python",&py,false).unwrap();
+        assert_eq!(ed.scene.objects.len(),1);
+        let mut saved:Scene=serde_json::from_slice(&serde_json::to_vec(&ed.scene).unwrap()).unwrap();
+        assert_eq!(saved.language,scene::Language::Python);
+        assert!(!saved.language.permits("script"));
+        assert!(saved.language.permits("build"));
+        saved.language=scene::Language::Rhai;
+        assert!(model_job(Editor::new(saved),"python",&py,false).is_err());
+        assert_eq!(serde_json::from_str::<Scene>(r#"{"objects":[]}"#).unwrap().language,scene::Language::Auto);
+    }
+    #[test]
+    fn studio_failed_and_stale_jobs(){
+        let ctx=Context::default();
+        let mut a=App::new(&ctx,vec![],true);
+        a.set.link_on=true;
+        a.set.link_ok=vec!["Test".into()];
+        let before=a.ed.scene.objects.len();
+        for fail in [true,false] {
+            let (tx,rx)=channel();
+            a.building=Some(Building{started:std::time::Instant::now(),id:"job".into(),from:"Test".into(),revision:a.ed.revision,python:true,replace:false,rx});
+            if !fail {
+                let mut other=Editor::new(Scene::default());
+                other.dirty=true;
+                assert!(tx.send(Ok((other,String::new(),None))).is_ok());
+                a.ed.push("User edit");
+            }
+            drop(tx);
+            a.finish_build(&ctx);
+            assert!(a.building.is_none());
+            assert_eq!(a.ed.scene.objects.len(),before);
+        }
+    }
+    #[test]
+    fn studio_builds_off_the_screen() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let ai = std::thread::spawn(move || {
@@ -1154,7 +1489,7 @@ mod away {
     /// The phone ends the app while it is away, and it is opened again.
     #[cfg(target_os = "linux")]
     #[test]
-    fn comes_back_to_the_project() {
+    fn studio_comes_back_to_the_project() {
         let d = std::env::temp_dir().join(format!("real-away-{}", std::process::id()));
         std::fs::create_dir_all(d.join("real")).unwrap();
         std::env::set_var("XDG_CONFIG_HOME", &d);
@@ -1171,6 +1506,22 @@ mod away {
         a.welcome();
         assert!(!note.exists());
         a.pause();
+        a.away.on = true;
+        let mut sky = a.ed.scene.sky;
+        sky.plain = true;
+        let mut objects = starter(Start::Cube).objects;
+        objects[0].name = "Dragon".into();
+        let model = py::Made { objects, gone: vec![], steps: vec![], said: String::new(),
+            active: None, length: None, sky: Some(sky), from: vec![], thing: None };
+        let (tx,rx) = std::sync::mpsc::channel();
+        a.media.wait("dragon".into(),rx,true);
+        a.media.python_pending = true;
+        tx.send(Ok(agent::Done { text: String::new(), image: None, what: agent::Made::Scene(
+            Box::new(model), serde_json::json!({"look":false})) })).ok().unwrap();
+        a.set.link_on=false;
+        a.agent(&ctx, 0.5);
+        assert!(!a.media.python_pending && a.media.applied);
+        assert!(!a.ed.dirty);
         drop(a);
         let mut b = App::new(&ctx, vec![], false);
         b.stage = Stage::Menu;
@@ -1178,6 +1529,8 @@ mod away {
         b.away.lost = App::lost();
         b.reopen(1.0);
         assert!(b.stage == Stage::Editor && b.ed.path == Some(p) && !note.exists());
+        assert!(b.ed.scene.sky.plain);
+        assert!(b.ed.scene.objects.iter().any(|o| o.name=="Dragon"));
         assert!(b.ed.toast.last().unwrap().0.contains("Your project is back"));
         assert!(std::fs::read_to_string(d.join("real/report.txt")).unwrap().contains("was closed about"));
         let _ = std::fs::remove_dir_all(d);

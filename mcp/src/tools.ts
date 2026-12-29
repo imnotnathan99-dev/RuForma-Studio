@@ -207,6 +207,7 @@ export const TOOLS = [
     name: "python",
     title: "Model with Python",
     description:
+      "Surface helpers reject projection misses and reproject seam/trim edges. On a single host, generated details keep that host as their parent. real.snap_to_surface(part, host_or_surface, [u,v], side, align=True, offset=0) places its local -Z support plane on the host tangent plane; inspect wide rigid parts on strongly curved hosts. " +
       "The best way to build anything detailed: Blender's Python, run inside RuForma Studio. bpy, bmesh, mathutils and math work as in Blender: meshes, curves, text, materials with Principled BSDF, all usual modifiers and operators, booleans, keyframes. A whole car, house or machine of hundreds of parts fits in one script, and the user watches it grow part by part.\n" +
       "import real adds shaping tools that save most of the typing. They return ordinary Blender objects:\n" +
       "real.mat('#7a1020', metallic, roughness, glow, alpha). Give it, or a hex color, as material below.\n" +
@@ -229,6 +230,20 @@ export const TOOLS = [
     title: "Learn how to model it",
     description: "How a skilled modeler builds this kind of thing: the order of work, what parts the real one has, tricks and code patterns. Read the one that fits before building. It holds no ready-made models.",
     inputSchema: { type: "object", required: ["topic"], properties: { topic: { type: "string", enum: Object.keys(GUIDES) } }, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "list_skills",
+    title: "Discover modeling skills",
+    description: "List names and descriptions of repository skills bundled from skills/*/SKILL.md during the server build. Does not require the app to be connected.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "read_skill",
+    title: "Read a modeling skill",
+    description: "Read a skill by its exact name from list_skills. Includes vehicle realism, Roblox export standards and Roblox VFX. Use how_to for general modeling guides.",
+    inputSchema: { type: "object", required: ["name"], properties: { name: str("Exact skill name from list_skills.") }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -282,7 +297,7 @@ export const TOOLS = [
   {
     name: "check_model",
     title: "Check for mistakes",
-    description: "Measures the model and lists parts that float without touching anything, with the gap and the nearest part, and meshes with holes or turned inside out. Run it after building and fix what it finds, since small gaps are hard to see in pictures.",
+    description: "Check floating groups and nearest mesh gaps, holes, non-manifold edges, inconsistent winding, inverted islands, and per-object triangle counts. Warns above the 10,000 triangle project target and optional 990 voxel target. Checks attached details named trim/seam/panel/badge/plate for possible excessive surface offsets. Gaps marked estimated and sampled surface warnings need visual inspection. Run after building and fix reported defects.",
     inputSchema: none,
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -355,6 +370,7 @@ export const TOOLS = [
 ];
 
 export const INSTRUCTIONS =
+  "Use list_skills and read_skill for task-specific workflows; how_to remains available for general modeling guidance. " +
   "RuForma Studio is a 3D modeling app running on the user's computer. Z is up, the front faces -Y, and right is +X. The floor is at z = 0, and positions are object centers, so a 2-unit cube resting on the floor sits at z = 1. " +
   "Call get_scene before changing an existing scene.\n\n" +
   "Build like a skilled 3D modeler. Do not assemble things out of stacked primitives such as cubes, spheres and cylinders. That looks crude, and users have asked for real modeling. Instead:\n" +

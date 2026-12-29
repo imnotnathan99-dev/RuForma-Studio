@@ -1,6 +1,6 @@
 // MCP server for RuForma Studio. ChatGPT, Claude, Gemini or any other MCP client calls /mcp/<key>; the app holds a WebSocket open on /app with the same key.
 // The key is made by the app, 160 random bits, and picks the room the two meet in.
-import { GUIDES } from "./guides";
+import { GUIDES, SKILLS } from "./guides";
 import { DurableObject } from "cloudflare:workers";
 import { INSTRUCTIONS, TOOLS } from "./tools";
 
@@ -81,7 +81,12 @@ export class Room extends DurableObject<Env> {
         const name = m.params?.name;
         if (!TOOLS.some((t) => t.name === name)) return fail(m.id, -32602, `Unknown tool: ${name}`);
         const args = m.params?.arguments ?? {};
-        if (name === "how_to") { const g = GUIDES[String((args as any).topic)]; return ok({ content: [{ type: "text", text: g ?? `There is no guide for that. There are: ${Object.keys(GUIDES).join(", ")}` }], isError: !g }); }
+        if (name === "list_skills") return ok({ content: [{ type: "text", text: JSON.stringify(Object.values(SKILLS).map(({ name, description }) => ({ name, description }))) }] });
+        if (name === "read_skill") {
+          const skill = typeof args?.name === "string" && Object.hasOwn(SKILLS, args.name) ? SKILLS[args.name] : undefined;
+          return ok({ content: [{ type: "text", text: skill?.content ?? "Unknown skill. Call list_skills for available names, or how_to for modeling guides." }], isError: !skill });
+        }
+        if (name === "how_to") { const topic = String(args?.topic); const g = Object.hasOwn(GUIDES, topic) ? GUIDES[topic] : undefined; return ok({ content: [{ type: "text", text: g ?? `There is no guide for that. There are: ${Object.keys(GUIDES).join(", ")}` }], isError: !g }); }
         const r = name === "add_reference" ? await this.reference(args, from) : await this.ask(name, args, from);
         const content: object[] = [{ type: "text", text: r.text }];
         if (r.image) content.unshift({ type: "image", data: r.image, mimeType: "image/jpeg" });

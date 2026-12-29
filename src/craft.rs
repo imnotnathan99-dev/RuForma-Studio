@@ -191,7 +191,12 @@ pub fn scatter(on: &Mesh, count: usize, seed: u32, size: [f32; 2], stand: bool, 
 // ---------------------------------------------------------------- Checking
 
 struct Piece { of: usize, tri: Vec<[Vec3; 3]>, lo: Vec3, hi: Vec3, closed: bool }
+fn point_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let d = b - a;
+    p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-30)).clamp(0.0, 1.0))
+}
 fn point_tri(p: Vec3, [a, b, c]: [Vec3; 3]) -> f32 {
+    if (b - a).cross(c - a).length_squared() <= 1e-24 { return point_segment(p, a, b).min(point_segment(p, b, c)).min(point_segment(p, c, a)); }
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 { return p.distance(a); }
@@ -210,6 +215,41 @@ fn point_tri(p: Vec3, [a, b, c]: [Vec3; 3]) -> f32 {
 }
 fn crosses(e: [Vec3; 2], t: [Vec3; 3]) -> bool { let d = e[1] - e[0]; let l = d.length(); l > 1e-9 && ray_tri(e[0], d / l, t[0], t[1], t[2]).is_some_and(|x| x <= l) }
 fn apart(a: &Piece, b: &Piece) -> f32 { (a.lo - b.hi).max(b.lo - a.hi).max(Vec3::ZERO).length() }
+fn segment_gap(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
+    let (u, v, w) = (b - a, d - c, a - c);
+    let (aa, bb, cc, dd, ee) = (u.dot(u), u.dot(v), v.dot(v), u.dot(w), v.dot(w));
+    if aa < 1e-20 { return point_segment(a, c, d); }
+    if cc < 1e-20 { return point_segment(c, a, b); }
+    let denom = aa * cc - bb * bb;
+    let mut s = if denom > 1e-20 { ((bb * ee - cc * dd) / denom).clamp(0.0, 1.0) } else { 0.0 };
+    let t = (bb * s + ee) / cc;
+    let t = if t < 0.0 { s = (-dd / aa).clamp(0.0, 1.0); 0.0 } else if t > 1.0 { s = ((bb - dd) / aa).clamp(0.0, 1.0); 1.0 } else { t };
+    (w + u * s - v * t).length()
+}
+fn triangle_gap(s: [Vec3; 3], t: [Vec3; 3]) -> f32 {
+    let mut best = f32::MAX;
+    for i in 0..3 {
+        if crosses([s[i], s[(i + 1) % 3]], t) || crosses([t[i], t[(i + 1) % 3]], s) { return 0.0; }
+        best = best.min(point_tri(s[i], t)).min(point_tri(t[i], s));
+        for j in 0..3 { best = best.min(segment_gap(s[i], s[(i + 1) % 3], t[j], t[(j + 1) % 3])); }
+    }
+    best
+}
+// Exhaustive closest-feature distance for reported gaps, bounded by the QA deadline.
+fn precise_gap(a: &Piece, b: &Piece, start: std::time::Instant, secs: f32) -> Option<f32> {
+    let mut best = f32::MAX;
+    for s in &a.tri {
+        let (lo, hi) = (s[0].min(s[1]).min(s[2]), s[0].max(s[1]).max(s[2]));
+        for (j, t) in b.tri.iter().enumerate() {
+            if j % 256 == 0 && start.elapsed().as_secs_f32() > secs { return None; }
+            let (tl, th) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            if (lo - th).max(tl - hi).max(Vec3::ZERO).length() >= best { continue; }
+            best = best.min(triangle_gap(*s, *t));
+            if best == 0.0 { return Some(0.0); }
+        }
+    }
+    Some(best)
+}
 /// The distance between two pieces, or 0 as soon as they are within `near`.
 fn gap(a: &Piece, b: &Piece, near: f32) -> f32 {
     let pick = |x: &Piece, y: &Piece, reach: f32| -> Vec<[Vec3; 3]> { let l: Vec<_> = x.tri.iter().filter(|t| { let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2])); (lo - y.hi).max(y.lo - hi).max(Vec3::ZERO).length() <= reach }).copied().collect(); let k = l.len().div_ceil(500).max(1); l.into_iter().step_by(k).collect() };
@@ -236,6 +276,8 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
     let list: Vec<&Object> = s.objects.iter().filter(|o| o.visible && !o.soft()).collect();
     let r = |v: Vec3| v.to_array().map(|x| (x as f64 * 100.0).round() / 100.0);
     let mut wrong = vec![];
+    let mut warnings = vec![];
+    let mut reports = vec![];
     let mut pieces: Vec<Piece> = vec![];
     let mut tris = 0;
     for (i, o) in list.iter().enumerate() {
@@ -248,10 +290,29 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
         // Flat things such as leaves and signs are open on purpose.
         let (lo, hi) = m.bounds();
         if open > 0 && open * 4 < ef.len() && (hi - lo).min_element() > (hi - lo).max_element() * 0.02 { wrong.push(json!({ "object": o.name, "problem": format!("has holes: {open} open edges. Close them, or use Solidify if it is meant to be a thin shell") })); }
-        if open == 0 && m.volume() < -1e-6 && o.scale.min_element() > 0.0 { wrong.push(json!({ "object": o.name, "problem": "is inside out. List face corners counter-clockwise as seen from outside" })); }
         let (isle, n) = m.islands();
+        let non_manifold = ef.values().filter(|f| f.len() > 2).count();
+        let inconsistent = ef.iter().filter(|(e, fs)| fs.len() == 2 && {
+            let forward = |fi: u32| m.faces[fi as usize].edges().any(|(a, b)| a == e[0] && b == e[1]);
+            forward(fs[0]) == forward(fs[1])
+        }).count();
+        let mut closed = vec![true; n];
+        let mut volumes = vec![0.0f64; n];
+        let origin = (lo + hi) * 0.5;
+        for fs in ef.values().filter(|fs| fs.len() != 2) { for fi in fs { closed[isle[m.faces[*fi as usize].v[0] as usize] as usize] = false; } }
+        for f in &m.faces { for t in m.triangulate_face(f) {
+            let [a, b, c] = t.map(|j| (m.pos[f.v[j] as usize] - origin).as_dvec3());
+            volumes[isle[f.v[0] as usize] as usize] += a.dot(b.cross(c)) / 6.0;
+        } }
+        let inverted = volumes.iter().zip(&closed).filter(|(v, c)| **c && **v < -1e-12).count();
+        for (count, problem) in [(non_manifold, "non-manifold edges"), (inconsistent, "edges with inconsistent face winding"), (inverted, "inside-out closed islands")] {
+            if count > 0 { wrong.push(json!({ "object": o.name, "problem": format!("{count} {problem}. Repair topology and recalculate outward normals") })); }
+        }
+        let triangles = m.tri_count();
+        reports.push(json!({ "object": o.name, "triangles": triangles, "open_edges": open, "non_manifold_edges": non_manifold, "inconsistent_edges": inconsistent, "inverted_islands": inverted, "over_roblox_budget": triangles > 10_000, "over_voxel_budget": triangles > 990 }));
+        if triangles > 990 { warnings.push(json!({ "object": o.name, "problem": if triangles > 10_000 { "exceeds the 10,000 triangle Roblox target budget; simplify or split before export" } else { "exceeds the optional 990 triangle voxel target budget" } })); }
         let many = n > 400;
-        let mut l: Vec<Piece> = (0..if many { 1 } else { n }).map(|_| Piece { of: i, tri: vec![], lo: Vec3::MAX, hi: Vec3::MIN, closed: open == 0 }).collect();
+        let mut l: Vec<Piece> = (0..if many { 1 } else { n }).map(|k| Piece { of: i, tri: vec![], lo: Vec3::MAX, hi: Vec3::MIN, closed: if many { open == 0 && non_manifold == 0 } else { closed[k] } }).collect();
         let of: Vec<usize> = m.faces.iter().map(|f| if many { 0 } else { isle[f.v[0] as usize] as usize }).collect();
         for (f, k) in m.faces.iter().zip(of) { let Some(p) = l.get_mut(k) else { continue }; for t in m.triangulate_face(f) { let t = t.map(|c| m.pos[f.v[c] as usize]); for v in t { p.lo = p.lo.min(v); p.hi = p.hi.max(v); } p.tri.push(t); } }
         pieces.extend(l.into_iter().filter(|p| !p.tri.is_empty()));
@@ -265,6 +326,23 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
     order.sort_by(|a, b| pieces[*a].lo.x.total_cmp(&pieces[*b].lo.x));
     let t0 = std::time::Instant::now();
     let mut partly = false;
+    // A host is reliable when explicitly attached. Names only identify which parts to inspect.
+    for (i, o) in list.iter().enumerate() {
+        let name = o.name.to_lowercase();
+        if !["trim", "seam", "panel", "badge", "plate"].iter().any(|s| name.contains(s)) { continue; }
+        let Some(host) = o.attach.and_then(|id| list.iter().position(|p| p.id == id)) else { continue };
+        let host_pieces: Vec<_> = pieces.iter().filter(|p| p.of == host).collect();
+        if host_pieces.is_empty() { continue; }
+        let mut worst = 0.0f32;
+        let vertices = pieces.iter().filter(|p| p.of == i).flat_map(|p| p.tri.iter().flatten());
+        let count: usize = pieces.iter().filter(|p| p.of == i).map(|p| p.tri.len() * 3).sum();
+        let stride = count.div_ceil(128).max(1);
+        for p in vertices.step_by(stride) {
+            if t0.elapsed().as_secs_f32() > secs { partly = true; break; }
+            worst = worst.max(host_pieces.iter().flat_map(|p| p.tri.iter()).map(|t| point_tri(*p, *t)).fold(f32::MAX, f32::min));
+        }
+        if worst > near.max(0.02) * 2.0 { warnings.push(json!({ "object": o.name, "host": list[host].name, "problem": "possible protruding detail: inspect its surface offset", "max_sampled_distance": worst, "sampled": true })); }
+    }
     for (k, &a) in order.iter().enumerate() {
         if pieces[a].lo.z <= near { u.union(a as u32, n as u32); }
         for &b in &order[k + 1..] {
@@ -288,18 +366,32 @@ pub fn check(ed: &Editor, secs: f32) -> Value {
         let (lo, hi) = l.iter().fold((Vec3::MAX, Vec3::MIN), |a, i| (a.0.min(pieces[*i].lo), a.1.max(pieces[*i].hi)));
         let mut c: Vec<(f32, usize, usize)> = l.iter().take(12).flat_map(|i| groups[&base].iter().map(|j| (apart(&pieces[*i], &pieces[*j]), *i, *j))).collect();
         c.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let best = c.iter().take(4).map(|x| (gap(&pieces[x.1], &pieces[x.2], near), x.2)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best = c.iter().take(4).map(|x| (gap(&pieces[x.1], &pieces[x.2], 0.0), x.2)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let members: std::collections::HashSet<_> = l.iter().copied().collect();
+        let lower = |j: usize| (lo - pieces[j].hi).max(pieces[j].lo - hi).max(Vec3::ZERO).length();
+        let mut candidates: Vec<_> = (0..n).filter(|j| !members.contains(j)).collect();
+        candidates.sort_by(|a, b| lower(*a).total_cmp(&lower(*b)));
+        let mut estimated = false;
+        'distance: for b in candidates {
+            if best.is_some_and(|x| lower(b) > x.0) { break; }
+            for &a in l {
+                if best.is_some_and(|x| apart(&pieces[a], &pieces[b]) > x.0) { continue; }
+                let Some(d) = precise_gap(&pieces[a], &pieces[b], t0, secs) else { estimated = true; partly = true; break 'distance };
+                if best.is_none_or(|x| d <= x.0) { best = Some((d, b)); }
+            }
+        }
         let mut names: Vec<&str> = l.iter().map(|i| list[pieces[*i].of].name.as_str()).collect(); names.dedup(); names.truncate(6);
         let mut v = json!({ "objects": names, "center": r((lo + hi) * 0.5), "size": r(hi - lo) });
         if l.len() == 1 && pieces.iter().filter(|p| p.of == pieces[l[0]].of).count() > 1 { v["note"] = "one loose piece of this object".into(); }
-        if let Some((d, j)) = best { v["gap"] = ((d as f64 * 1000.0).round() / 1000.0).into(); v["nearest"] = list[pieces[j].of].name.clone().into(); }
+        if let Some((d, j)) = best { v["gap"] = json!(d); v["gap_estimated"] = json!(estimated); v["nearest"] = list[pieces[j].of].name.clone().into(); }
         float.push(v);
     }
     let clean = count == 0 && wrong.is_empty();
     json!({
-        "summary": if clean { format!("Clean: all {n} pieces are connected, with no holes.") } else { format!("{count} floating group{} and {} mesh problem{}. Fix them and check again.", if count == 1 { "" } else { "s" }, wrong.len(), if wrong.len() == 1 { "" } else { "s" }) },
-        "floating": float, "problems": wrong, "triangles": tris, "objects": list.len(), "size": r(size.1 - size.0),
-        "note": if partly { "The scene is very big, so not every pair of parts was compared." } else if !held { "Nothing reaches the floor at z = 0, so parts were compared with the biggest group." } else { "Things meant to fly, such as birds or planets, are fine to leave floating." },
+        "summary": if clean && !partly { format!("Clean: all {n} pieces are connected, with no detected mesh problems. Review any budget or surface warnings.") } else { format!("{}{count} floating group{} and {} mesh problem{}. Review findings and check again.", if partly { "Partial QA: " } else { "" }, if count == 1 { "" } else { "s" }, wrong.len(), if wrong.len() == 1 { "" } else { "s" }) },
+        "floating": float, "problems": wrong, "warnings": warnings, "object_reports": reports, "triangles": tris, "objects": list.len(), "size": r(size.1 - size.0),
+        "complete": !partly, "floating_count": count,
+        "note": if partly { "The QA time budget was reached; some connectivity, distances or surface samples are incomplete." } else if !held { "Nothing reaches the floor at z = 0, so connectivity was compared with the biggest group." } else { "Things meant to fly, such as birds or planets, are fine to leave floating." },
     })
 }
 
@@ -506,6 +598,34 @@ mod t {
         e.scene.objects.push(Object::new("Fence", m));
         let v = check(&e, 8.0);
         assert!(v["floating"].as_array().unwrap().iter().filter(|f| f["objects"][0] == "Fence").count() == 1 && v["floating"][0]["note"].is_string(), "{v}");
+    }
+    #[test]
+    fn reports_topology_per_island_and_mirrored_objects() {
+        let mut base = cube("Body", Vec3::Z, Vec3::ONE);
+        let mut inner = (*base.mesh).clone();
+        inner.transform(Mat4::from_scale(Vec3::splat(0.2)));
+        for f in &mut inner.faces { flip(f); }
+        Arc::make_mut(&mut base.mesh).append(&inner, 0);
+        base.scale.x = -1.0;
+        let mut broken = cube("Broken", Vec3::X * 4.0, Vec3::ONE);
+        let m = Arc::make_mut(&mut broken.mesh);
+        let f = m.faces[0].clone(); m.faces.push(f);
+        let e = Editor::new(Scene { objects: vec![base, broken], ..Default::default() });
+        let result = check(&e, 8.0);
+        assert_eq!(result["object_reports"][0]["inverted_islands"], 1, "{result}");
+        assert!(result["object_reports"][1]["non_manifold_edges"].as_u64().unwrap() > 0, "{result}");
+        assert_eq!(result["object_reports"][0]["triangles"], 24);
+    }
+    #[test]
+    fn reports_nearest_floating_neighbor_and_precise_edge_distances() {
+        assert!((segment_gap(Vec3::ZERO, Vec3::X * 10.0, Vec3::new(5., -5., 0.25), Vec3::new(5., 5., 0.25)) - 0.25).abs() < 1e-6);
+        let s = Scene { objects: vec![cube("Floor", Vec3::ZERO, Vec3::ONE), cube("A", Vec3::Z * 4.0, Vec3::ONE), cube("B", Vec3::new(1.2, 0., 4.), Vec3::ONE)], ..Default::default() };
+        let result = check(&Editor::new(s), 8.0);
+        for f in result["floating"].as_array().unwrap() {
+            assert!((f["gap"].as_f64().unwrap() - 0.2).abs() < 1e-5, "{result}");
+            assert_eq!(f["gap_estimated"], false);
+            assert_ne!(f["nearest"], "Floor");
+        }
     }
     #[test]
     fn motions_loop_and_paths_carry() {

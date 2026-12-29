@@ -210,19 +210,32 @@ def _cells(outline, nu, nv):
             if len(c) > 2: out.append(c)
     return out
 def _fine(pts, step, closed):
+    if any(len(p) != 2 or not all(math.isfinite(x) for x in p) for p in pts): raise ValueError("strip points must be finite [u,v] pairs")
+    pts = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
+    if closed and len(pts) > 1 and pts[-1] == pts[0]: pts = pts[:-1]
+    if len(pts) < (3 if closed else 2) or not math.isfinite(step) or step <= 0: raise ValueError("strip needs at least two points (three when closed) and a positive finite step")
     o = []
     for i in range(len(pts) if closed else len(pts) - 1):
-        a, b = pts[i], pts[(i + 1) % len(pts)]; n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / step - 1e-6))); o += [(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n) for j in range(n)]
+        a, b = pts[i], pts[(i + 1) % len(pts)]; n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / step - 1e-6)))
+        if len(o) + n > 20_000: raise ValueError("strip is too dense; increase step or split the path")
+        o += [(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n) for j in range(n)]
     return o if closed else o + [tuple(pts[-1])]
 
 class Surface:
     def __init__(self, *objects):
+        self.objects = objects
         bpy.context.view_layer.update(); l = [{'mesh': o.data._raw() if o.type == 'MESH' and not o.modifiers else o._evaluated_bm()._flat(), 'to': [list(r) for r in o.matrix_world]} for o in objects]
         self.id, a, b = _real.call('surface', {'of': l}); self.lo, self.hi = Vector(a), Vector(b)
+    def _mount(self, object):
+        """Retain a single host for animation and QA without changing world placement."""
+        hosts = getattr(self, "objects", ())
+        if len(hosts) == 1 and object is not hosts[0] and object.parent is None:
+            world = object.matrix_world; object.parent = hosts[0]; object.matrix_world = world
+        return object
     def cast(self, o, d): return self.shoot([[list(o), list(d)]])[0]
     def shoot(self, rays): return [(Vector(h[0]), Vector(h[1])) if h else None for h in _real.call('shoot', {'on': self.id, 'rays': rays})]
     def hits(self, pts, side='-Y', around=None):
-        """[(point, normal)] on the surface for flat points. Where there is nothing, the closest hit is carried on."""
+        """[(point, unit normal)] on the surface. A missed ray is an error, never an invented point."""
         far = (self.hi - self.lo).length + 1; mid = (self.lo + self.hi) / 2; rays = []
         if around is None:
             d = Vector({'X': (1, 0, 0), 'Y': (0, 1, 0), 'Z': (0, 0, 1)}[side[-1]]) * (-1 if side[0] == '-' else 1) if isinstance(side, str) else Vector(side).normalized()
@@ -233,21 +246,37 @@ class Surface:
         else:
             for p in pts: a = math.radians(p[0]); d = Vector((math.sin(a), -math.cos(a), 0)); rays.append([[around[0] + d.x * far, around[1] + d.y * far, p[1]], list(-d)])
         r = self.shoot(rays)
-        ok = [i for i, h in enumerate(r) if h]
-        if not ok: raise ValueError('none of these points lie over the shape when seen from %s' % (side if around is None else 'around %s' % (tuple(around),)))
         for i, h in enumerate(r):
-            if not h:
-                j = min(ok, key=lambda j: (pts[j][0] - pts[i][0]) ** 2 + (pts[j][1] - pts[i][1]) ** 2); q, n = r[j]; e, s = Vector(rays[i][0]), Vector(rays[i][1]).normalized(); r[i] = (e + s * (q - e).dot(s), n)
+            if not h: raise ValueError('surface projection missed point %d %s from %s; move the outline inside the host surface' % (i, tuple(pts[i]), side))
+            q, n = h; n = n.normalized()
+            if n.length < .5: raise ValueError('surface projection hit a degenerate face')
+            if n.dot(Vector(rays[i][1])) > 0: n = -n
+            r[i] = (q, n)
         return r
+    def project(self, points, normals, reach=0.05):
+        """Reproject nearby world points along their host normals; reject misses and distant hits."""
+        if reach <= 0 or not math.isfinite(reach): raise ValueError('projection reach must be finite and positive')
+        if len(points) != len(normals) or any(Vector(n).length < 1e-8 for n in normals): raise ValueError("projection needs one nonzero normal per point")
+        rays = [[list(Vector(p) + Vector(n).normalized() * reach), list(-Vector(n).normalized())] for p, n in zip(points, normals)]
+        hits = self.shoot(rays); out = []
+        for i, (p, n, h) in enumerate(zip(points, normals, hits)):
+            if h is None or (h[0] - Vector(p)).length > reach * 1.001: raise ValueError('surface projection missed strip edge %d; reduce width/radius or move it inside the host' % i)
+            q, m = h; m = m.normalized()
+            if m.dot(Vector(n)) < 0: m = -m
+            out.append((q, m))
+        return out
     def at(self, u, v, side='-Y', lift=0.0, around=None): p, n = self.hits([(u, v)], side, around)[0]; return p + n * lift
     def split(self, body, outline, side, name='Panel', gap=0.004, depth=0.018, material=None, sink=0.0, bevel=0.0):
         """Cuts a door, hood, lid or window out of a body and puts it back as its own part that follows the same curves, with a real gap around it. Make self with on(body) before the first split and use it for all. sink sets it deeper, as glass is. Gives the part."""
+        if not all(math.isfinite(x) for x in (gap, depth, sink)) or gap < 0 or depth <= 0 or sink < 0: raise ValueError("split needs a positive depth and nonnegative gap and sink")
         side = side if side[0] in '+-' else '+' + side; k = 'XYZ'.index(side[-1]); us, vs = [p[0] for p in outline], [p[1] for p in outline]
         near = [(u, v) for u in [min(us) + (max(us) - min(us)) * i / 6 for i in range(7)] for v in [min(vs) + (max(vs) - min(vs)) * i / 6 for i in range(7)] if _within(outline, u, v)] + [tuple(p) for p in outline]
         q = [p[k] for p, _ in self.hits(near, side)]; e = 0.06; cut(body, outline, side, (min(q) - e, max(q) + 0.3) if side[0] == '+' else (min(q) - 0.3, max(q) + e))
         w, h = max(us) - min(us), max(vs) - min(vs); return self.panel(_inset(outline, gap), side, -sink, depth + sink, material if material is not None else body.data.materials[0], name, bevel, cells=(max(1, min(48, int(w / .028) + 1)), max(1, min(48, int(h / .028) + 1))))
     def panel(self, outline, side='-Y', lift=0.004, sink=0.01, material=None, name='Panel', bevel=0.0, around=None, holes=(), cells=None):
         """A plate with any outline that follows the surface: badges, lamps, plates, pads, hatches, windows. lift: how far it stands out, sink: how far it goes in."""
+        if not all(math.isfinite(x) for x in (lift, sink)) or sink < 0 or lift + sink <= 0: raise ValueError('panel needs nonnegative sink and positive total thickness')
+        if holes and around is not None: raise ValueError('panel holes require an axis side, without around')
         s = self; outline = [tuple(p) for p in outline]; k = 57.3 / 0.9 if around else 1; w = (max(p[0] for p in outline) - min(p[0] for p in outline)) / k; h = max(p[1] for p in outline) - min(p[1] for p in outline)
         c = 0.05 if min(w, h) > 0.05 else 0.06; nu, nv = cells or (max(1, min(40, int(math.ceil(w / c)))), max(1, min(40, int(math.ceil(h / c)))))
         ids, pts, fs = {}, [], []
@@ -264,12 +293,19 @@ class Surface:
             bm.faces.new([A[i] for i in f]); bm.faces.new([B[i] for i in f[::-1]])
         for a, b in n:
             if (b, a) not in n: bm.faces.new((A[a], B[a], B[b], A[b]))
-        return _new(name, bm, material, bevel)
+        o = _new(name, bm, material, bevel)
+        for hole in holes: cut(o, hole, side)
+        return self._mount(o)
     def seam(self, points, side='-Y', width=0.005, material=None, name='Seam', closed=False, around=None, lift=0.0008, step=0.04):
         """A thin gap line along the surface: doors, hoods, hatches, plates of armor, planks."""
-        s = self; p = _fine([tuple(q) for q in points], step * (57 if around else 1), closed); h = s.hits(p, side, around); bm = bmesh.new(); L, R = [], []; n = len(h)
+        if not all(math.isfinite(x) for x in (width, step, lift)) or width <= 0 or step <= 0 or not 0 <= lift <= width / 2: raise ValueError('seam needs positive width/step and lift between zero and half its width')
+        s = self; p = _fine([tuple(q) for q in points], min(step, width * 2) * (57 if around else 1), closed); h = s.hits(p, side, around); bm = bmesh.new(); L, R = [], []; n = len(h); edges, normals = [], []
         for i, (q, m) in enumerate(h):
-            a, b = h[(i - 1) % n if closed else max(0, i - 1)][0], h[(i + 1) % n if closed else min(n - 1, i + 1)][0]; t = (b - a).cross(m).normalized() * width / 2; L.append(bm.verts.new(q + m * lift + t)); R.append(bm.verts.new(q + m * lift - t))
+            a, b = h[(i - 1) % n if closed else max(0, i - 1)][0], h[(i + 1) % n if closed else min(n - 1, i + 1)][0]; t = (b - a).cross(m).normalized() * width / 2
+            edges.extend([q + t, q - t]); normals.extend([m, m])
+        projected = s.project(edges, normals, max(width * 2, .01))
+        for i in range(n):
+            a, b = projected[i * 2:i * 2 + 2]; L.append(bm.verts.new(a[0] + a[1] * lift)); R.append(bm.verts.new(b[0] + b[1] * lift))
         for i in range(n if closed else n - 1): j = (i + 1) % n; bm.faces.new((L[i], L[j], R[j], R[i]))
         # One-sided strips have to face outwards.
         f = bm.faces[:][0] if n > 1 else None; o = None
@@ -277,17 +313,23 @@ class Surface:
         if f and f.normal.dot(h[0][1]) < 0: bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
         me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new(name, me); bpy.context.collection.objects.link(o)
         me.materials.append(mat(material))
-        return o
+        return self._mount(o)
     def trim(self, points, side='-Y', radius=0.005, material=None, name='Trim', closed=False, around=None, lift=None, flat=1.0, step=0.04):
         """A round strip along the surface: chrome lines, frames, piping, cables, rails. flat below 1 presses it flatter."""
-        s = self; h = s.hits(_fine([tuple(q) for q in points], step * (57 if around else 1), closed), side, around); lift = radius * 0.3 * flat if lift is None else lift; bm = bmesh.new(); rows = []; n = len(h)
+        if not all(math.isfinite(x) for x in (radius, flat, step)) or radius <= 0 or flat <= 0 or step <= 0: raise ValueError('trim radius, flat and step must be positive')
+        lift = radius * 0.3 * flat if lift is None else lift
+        if not math.isfinite(lift) or abs(lift) > radius * flat: raise ValueError('trim lift must stay within its radius so it touches its host')
+        s = self; h = s.hits(_fine([tuple(q) for q in points], min(step, radius * 4) * (57 if around else 1), closed), side, around); bm = bmesh.new(); rows = []; n = len(h); edges, normals = [], []; angles = [math.pi / 4 * k for k in range(8)]
         for i, (q, m) in enumerate(h):
-            a, b = h[(i - 1) % n if closed else max(0, i - 1)][0], h[(i + 1) % n if closed else min(n - 1, i + 1)][0]; t = (b - a).cross(m).normalized() * radius; rows.append([bm.verts.new(q + m * (lift + radius * flat * math.sin(x)) + t * math.cos(x)) for x in [math.pi / 4 * k for k in range(8)]])
+            a, b = h[(i - 1) % n if closed else max(0, i - 1)][0], h[(i + 1) % n if closed else min(n - 1, i + 1)][0]; t = (b - a).cross(m).normalized() * radius
+            edges.extend([q + t * math.cos(x) for x in angles]); normals.extend([m] * 8)
+        projected = s.project(edges, normals, max(radius * 4, .01))
+        for i in range(n): rows.append([bm.verts.new(p + normal * (lift + radius * flat * math.sin(x))) for (p, normal), x in zip(projected[i * 8:i * 8 + 8], angles)])
         for i in range(n if closed else n - 1):
             a, b = rows[i], rows[(i + 1) % n]
             for k in range(8): j = (k + 1) % 8; bm.faces.new((a[k], a[j], b[j], b[k]))
         if not closed: bm.faces.new(rows[0]); bm.faces.new(rows[-1][::-1])
-        return _new(name, bm, material, 0, 60)
+        return self._mount(_new(name, bm, material, 0, 60))
     def bolts(self, points, side='-Y', size=0.012, material=None, kind='hex', name='Bolts', around=None):
         """Bolt heads, rivets ('round') or screws ('screw') at points, each standing straight up from the surface."""
         s = self; bm = bmesh.new()
@@ -296,14 +338,14 @@ class Surface:
             if kind == 'round': bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=6, radius=size / 2, matrix=M @ Matrix.Diagonal((1, 1, .6, 1)))
             else:
                 bmesh.ops.create_cone(bm, cap_ends=True, segments=20, radius1=size * .62, radius2=size * .6, depth=size * .16, matrix=M @ Matrix.Translation((0, 0, size * .08))); bmesh.ops.create_cone(bm, cap_ends=True, segments=6 if kind == 'hex' else 16, radius1=size * .5, radius2=size * .42, depth=size * .4, matrix=M @ Matrix.Translation((0, 0, size * .34)))
-        return _new(name, bm, material, 0, 25)
+        return self._mount(_new(name, bm, material, 0, 25))
     def letters(self, text, at, side='-Y', size=0.06, material=None, lift=0.003, name='Letters', around=None):
         """Raised letters on a surface, such as a plate, a badge or a sign."""
         s = self; (p, n), (q, _) = s.hits([at, (at[0] + (1 if around else .01), at[1])], side, around); x = (q - p).normalized(); up = n.cross(x)
         if up.z < 0: x, up = -x, -up
         c = bpy.data.curves.new(name, 'FONT'); c.body = text; c.size = size; c.extrude = lift; c.align_x = 'CENTER'; c.align_y = 'CENTER'; o = bpy.data.objects.new(name, c); bpy.context.collection.objects.link(o)
         c.materials.append(mat(material))
-        M = Matrix((x, up, x.cross(up))).transposed().to_4x4(); M.translation = p + n * lift * .5; o.matrix_world = M; return o
+        M = Matrix((x, up, x.cross(up))).transposed().to_4x4(); M.translation = p + n * lift * .5; o.matrix_world = M; return self._mount(o)
 def _within(o, u, v):
     c = False
     for i in range(len(o)):
@@ -313,6 +355,20 @@ def _within(o, u, v):
 def on(*objects):
     """The surface of finished objects, to lay details onto: on(body).panel(...), .seam, .trim, .bolts, .letters, .at. Points are flat as seen from side: [x, z] from -Y or +Y, [y, z] from -X or +X, [x, y] from +Z or -Z. With around=(x, y) they are [degrees, z] around an upright axis. Make it once per body and use it for every detail."""
     return Surface(*_all(objects))
+def snap_to_surface(object, surface, at, side='-Y', around=None, align=True, offset=0.0):
+    """Place a rigid part with its local -Z support plane touching a host. at is a flat [u,v] surface coordinate; offset is an intentional gap."""
+    s = surface if isinstance(surface, Surface) else on(surface); p, n = s.hits([at], side, around)[0]
+    if not math.isfinite(offset): raise ValueError('snap offset must be finite')
+    if align: object.rotation_euler = n.to_track_quat('Z', 'Y').to_euler()
+    bpy.context.view_layer.update(); bm = object._evaluated_bm(); M = object.matrix_world
+    coords = [M @ v.co for v in bm.verts]; bm.free()
+    if not coords: raise ValueError('cannot snap an empty mesh')
+    center = sum(coords, Vector((0, 0, 0))) / len(coords)
+    # Center tangentially, then translate the nearest support plane onto the host.
+    delta = p - center; delta -= n * delta.dot(n)
+    delta += n * (p.dot(n) + offset - min(q.dot(n) for q in coords))
+    M.translation += delta; object.matrix_world = M
+    return s._mount(object)
 def __getattr__(n):
     if n.startswith('__'): raise AttributeError(n)
     def f(object=None, **k): step(n, **({'object': object} if object is not None else {}), **k)

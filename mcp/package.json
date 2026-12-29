@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "skills": "node scripts/skills.mjs",
+    "build": "npm run skills && tsc --noEmit && wrangler deploy --dry-run --outdir dist",
+    "precheck": "npm run skills",
+    "test:skills": "node --test scripts/skills.test.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "check": "tsc --noEmit",

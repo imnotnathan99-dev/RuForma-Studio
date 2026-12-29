@@ -474,6 +474,17 @@ mod t {
         assert!(t.contains("[(\"Cube\", 5.0)]"), "{t}");
     }
     #[test]
+    fn missed_surface_projection_leaves_scene_unchanged() {
+        let mut e = Editor::new(Scene::default());
+        let before = e.scene.objects.len();
+        let result = go(&mut e, r#"import real
+b = real.box("Host", (2, 2, 2))
+s = real.on(b)
+s.trim([(0, 0), (9, 0)], "+Z")"#);
+        assert!(result.unwrap_err().contains("missed point"));
+        assert_eq!(e.scene.objects.len(), before);
+    }
+    #[test]
     fn shaping_tools_work() {
         let mut e = Editor::new(Scene::default());
         go(&mut e, r##"
@@ -486,7 +497,8 @@ for i in range(41):
 b = real.loft('Hull', S, red, mirror=True)
 real.cut(b, real.circle(.2, (0, .5)), 'X', (-1, 1), material=dark)
 s = real.on(b)
-s.panel(real.rect(.3, .1, .02, (0, .4)), '-Y', material=dark, name='Panel'); s.seam([(-.6, .3), (-.6, .6), (.6, .6)], '+X', material=dark); s.trim([(-.8, .33), (.8, .33)], '+X', .01, steel); s.bolts([(x / 10, .32) for x in range(-3, 4)], '-Y', .02, steel); s.letters('REAL', (0, .5), '-Y', .1, steel)
+# Keep strips below the circular opening; missing host geometry is now an error.
+s.panel(real.rect(.3, .1, .02, (0, .4)), '-Y', material=dark, name='Panel'); s.seam([(-.6, .4), (-.6, .27), (.6, .27)], '+X', material=dark); s.trim([(-.8, .24), (.8, .24)], '+X', .01, steel); s.bolts([(x / 10, .32) for x in range(-3, 4)], '-Y', .02, steel); s.letters('REAL', (0, .5), '-Y', .1, steel)
 t = real.sweep('Pipe L', real.curve([(.5, -1, .1), (.7, 0, .3), (.5, 1, .1)]), lambda t: .03 - .01 * t, steel); real.mirror(t)
 real.sweep('Frame', [(-.7, -1.2, .1), (.7, -1.2, .1), (.7, 1.2, .1), (-.7, 1.2, .1)], [(-.03, -.03), (.03, -.03), (.03, .03), (-.03, .03)], steel, closed=True)
 real.lathe('Knob', [(0, 0), (.1, 0), (.12, .05), (.06, .1), (0, .1)], steel, (0, 0, .85)); w = real.lathe('Tire', [(.12, -.05), (.2, -.05), (.2, .05), (.12, .05), (.12, -.05)], dark, (.6, .8, .2), 'X'); 
@@ -500,6 +512,7 @@ print(len(bpy.data.objects), [x.co[:] for x in b.data.vertices][:1])
         let g = |n: &str| e.scene.objects.iter().find(|o| o.name == n).unwrap_or_else(|| panic!("no {n}"));
         let size = |n: &str| { let (a, b) = e.scene.bounds(&|o| o.name == n).unwrap(); b - a };
         assert_eq!(e.scene.objects.len(), 15);
+        assert_eq!(g("Panel").attach, Some(g("Hull").id));
         assert!(g("Hull").mesh.is_closed() && g("Lid").mesh.is_closed() && g("Tire").mesh.is_closed());
         assert!((size("Tire") - Vec3::new(0.1, 0.4, 0.4)).abs().max_element() < 0.01, "{}", size("Tire"));
         assert!((e.scene.bounds(&|o| o.name == "Pipe R").unwrap().1.x + 0.47).abs() < 0.02);

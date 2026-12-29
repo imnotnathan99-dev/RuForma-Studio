@@ -1,4 +1,5 @@
 // How to build kinds of things well. Techniques only: the AI models everything itself.
+export { SKILLS } from "./skills.generated";
 const skin = `Working pattern in python:
 import real
 P = real.proportions('...')['size']                       # real numbers first

@@ -52,11 +52,12 @@ Then ask for something, such as "build a small house in RuForma Studio and check
 | `roblox_car` | The Luau code that makes a finished car drive in Roblox, with springs, steering and doors that open |
 | `python` | Blender-style Python for detailed models of hundreds of parts, with shaping tools for skins, sheet metal, pipes, cuts, and panels, seams, bolts and letters on curved surfaces. You watch it grow part by part, and the AI can change its last script instead of sending it again |
 | `how_to` | How a skilled modeler builds vehicles, buildings, creatures, props, furniture, nature and aircraft. Techniques, no ready-made models |
+| `list_skills`, `read_skill` | Discover and read task workflows for vehicle realism, Roblox export and VFX, even while the app is disconnected |
 | `proportions` | Real measurements, and what is too long, too high or in the wrong place on the model |
 | `blueprint` | Drawings to scale from the side, front, back side and top |
 | `build` | Up to 200 steps at once: meshes, sculpting with blended colors and fur, bodies, tracks, textures, effects, animation and lighting. Answers with a picture and a list of floating parts and holes. One call is one undo |
 | `script` | Runs a short program that makes up to 5000 steps. It can only build: no files, no internet, and it is stopped if it runs too long |
-| `check_model` | Finds parts that float, holes and meshes turned inside out |
+| `check_model` | Finds floating groups and nearest gaps, reports open and non-manifold edges, winding, inverted islands and per-object triangles; warns about budgets and possible excessive offsets on attached details |
 | `look_around` | Pictures from several sides, or from any spot, without moving your view |
 | `screenshot` | A picture of the 3D view, at any moment of an animation or effect |
 | `find_sounds`, `sound` | Finds real recordings, layers them into a sound effect and puts it into the animation |
@@ -75,4 +76,10 @@ RuForma Studio remembers the AIs you approve, by the name they give, until you r
 
 ## Work on it
 
-`npm run dev` runs it at `localhost:8787`, which RuForma Studio also accepts as an address. `npm test` checks the protocol, and `npm run check` checks the types.
+Run `npm ci` inside `mcp/` first. `npm run build` discovers skills, checks TypeScript and bundles the Worker with a dry-run deployment. It does not publish. `npm run dev` runs it at `localhost:8787`, which RuForma Studio also accepts as an address. With that running, `npm test` checks the protocol. `npm run test:skills` checks discovery independently, and `npm run check` checks types.
+
+Add workflows as `skills/<name>/SKILL.md` at the repository root, using YAML frontmatter with a matching lowercase name and a single-line description. Run `npm run skills` to regenerate `src/skills.generated.ts`. Development and deployment also regenerate through the Wrangler build hook. Cloudflare Workers have no host filesystem: skills become available after rebuilding/redeploying, rather than by reading disk on each request. `how_to` remains the general modeling fallback.
+
+Surface helpers reject missed projection rays instead of extending nearby geometry. Seam edges and trim cross sections are reprojected in batches. Details created on a single host retain it as their parent, preserving world placement. `real.snap_to_surface(part, host_or_surface, [u,v], side, align=True, offset=0)` aligns local Z to the host normal and places the rigid support plane against the surface; inspect wide rigid parts against curved hosts. Make a new `real.on(...)` after changing host geometry.
+
+QA reports use 10,000 and 990 triangles as project targets, not universal Roblox limits. Floating gaps use full triangle features when time permits; `gap_estimated` identifies interrupted searches. Surface-offset warnings sample details named trim, seam, panel, badge or plate with an attached host. Intentional thickness or offsets can trigger a warning; inspect the result. Normal recalculation repairs winding but cannot guarantee manifold output for arbitrary boolean inputs.

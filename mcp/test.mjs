@@ -11,7 +11,14 @@ const connect = async (k) => { const c = new Client({ name: "test", version: "1"
 const app = (k, onAsk) => new Promise((ok, no) => { const w = new WebSocket(`${base.replace("http", "ws")}/app`, { headers: { Authorization: `Bearer ${k}` } }); w.on("open", () => ok(w)); w.on("error", no); w.on("message", (m) => { if (String(m) !== "pong") onAsk(JSON.parse(m), w); }); });
 
 const c = await connect(key);
-assert.deepEqual((await c.listTools()).tools.map((t) => t.name), ["get_scene", "python", "how_to", "proportions", "blueprint", "build", "screenshot", "look_around", "script", "check_model", "roblox_car", "find_sounds", "sound", "record_video", "add_reference", "see_reference", "library", "undo", "redo"]);
+assert.deepEqual((await c.listTools()).tools.map((t) => t.name), ["get_scene", "python", "how_to", "list_skills", "read_skill", "proportions", "blueprint", "build", "screenshot", "look_around", "script", "check_model", "roblox_car", "find_sounds", "sound", "record_video", "add_reference", "see_reference", "library", "undo", "redo"]);
+const skills = JSON.parse((await c.callTool({ name: "list_skills", arguments: {} })).content[0].text);
+assert.deepEqual(skills.map(s => s.name), ["roblox-export-standards", "roblox-vfx", "vehicle-realism"]);
+for (const skill of skills) {
+  const result = await c.callTool({ name: "read_skill", arguments: { name: skill.name } });
+  assert.ok(!result.isError && result.content[0].text.includes("name: " + skill.name));
+}
+for (const name of ["missing", "../vehicle-realism", "__proto__", "constructor", null]) assert.ok((await c.callTool({ name: "read_skill", arguments: { name } })).isError);
 let r = await c.callTool({ name: "how_to", arguments: { topic: "vehicle" } });
 assert.ok(!r.isError && r.content[0].text.includes("wheelbase"));
 assert.ok((await c.callTool({ name: "how_to", arguments: { topic: "nope" } })).isError);

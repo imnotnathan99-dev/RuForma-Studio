@@ -3,6 +3,10 @@
   "$schema": "mcp/node_modules/wrangler/config-schema.json",
   "name": "real-mcp",
   "main": "mcp/src/index.ts",
+  "build": {
+    "command": "node -e \"const fs=require('node:fs'); const p=fs.existsSync('mcp/scripts/skills.mjs')?'mcp/scripts/skills.mjs':'scripts/skills.mjs'; require('node:child_process').execFileSync(process.execPath,[p],{stdio:'inherit'})\"",
+    "watch_dir": "skills"
+  },
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   // The website. Anything that isn't a file in there goes to the Worker.

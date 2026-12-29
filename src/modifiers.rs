@@ -84,6 +84,7 @@ impl Mod {
                 let e: Vec<Edge> = ef.iter().filter(|(_, l)| l.len() == 2 && m.face_normal(&m.faces[l[0] as usize]).dot(m.face_normal(&m.faces[l[1] as usize])) < c).map(|x| *x.0).collect();
                 let mut s = ops::Sel::from_edges(m, e);
                 ops::bevel(&mut o, &mut s, *width, *segs, 0.5);
+                ops::recalc_normals(&mut o, None, false);
             }
             Boolean { op, .. } => if let Some(t) = other { o = csg::boolean(m, t, *op); },
             Decimate { ratio } => o = decimate(m, *ratio),

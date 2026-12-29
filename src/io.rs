@@ -1,5 +1,5 @@
 //! Import and export. Files use Y-up; RuForma Studio uses Z-up, so everything is converted on the way through.
-use crate::{mesh::*, prims::*, scene::*};
+use crate::{mesh::*, ops, prims::*, scene::*};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -40,6 +40,7 @@ fn items<'a>(s: &'a Scene, op: &ExportOpts) -> Vec<Item<'a>> {
 
 /// Returns a short human summary.
 pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
+    if !op.scale.is_finite() || op.scale <= 0.0 { return Err("Export scale must be finite and positive".into()); }
     let s = &s.resting();
     if f == Fmt::Luau { std::fs::write(path, crate::drive::luau(s)?).map_err(es)?; return Ok("the car's Roblox code".into()); }
     let it = items(s, op);
@@ -83,7 +84,24 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
     let mut view = |bin: &mut Vec<u8>, d: &[u8], target: Option<u32>| { while bin.len() % 4 != 0 { bin.push(0); } let mut v = json!({"buffer":0,"byteOffset":bin.len(),"byteLength":d.len()}); if let Some(t) = target { v["target"] = json!(t); } bin.extend(d); views.push(v); views.len() - 1 };
     const MOST: usize = 18_000;
     let mut extra: Vec<(usize, String, serde_json::Value)> = vec![];
+    let mut pivots = HashMap::new();
+    let mut used_names = std::collections::HashSet::new();
     for i in it {
+        if !i.o.scale.is_finite() || i.o.scale.abs().min_element() < 1e-8 { return Err(format!("{} has a zero or invalid scale", i.o.name)); }
+        let original = i.o.name.trim().chars().filter(|c| !c.is_control()).collect::<String>();
+        let original = if original.is_empty() { "Mesh".to_owned() } else { original };
+        let mut name = original.clone();
+        let mut suffix = 2;
+        while !used_names.insert(name.clone()) { name = format!("{original}_{suffix}"); suffix += 1; }
+        // Preserve animation/car hinge origins; static props get a bottom-center pivot.
+        let (lo, hi) = i.m.bounds();
+        let (a, b) = (lo * i.o.scale, hi * i.o.scale);
+        let (a, b) = (a.min(b), a.max(b));
+        let pivot = if sc.car.is_some() || i.o.attach.is_some() || !i.o.keys.is_empty() || i.o.joint != Vec3::ZERO { i.o.joint } else { Vec3::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, a.z) / i.o.scale };
+        pivots.insert(i.o.id, pivot);
+        let mut mesh = i.m.clone();
+        mesh.transform(Mat4::from_scale(i.o.scale * k) * Mat4::from_translation(-pivot));
+        ops::recalc_normals(&mut mesh, None, false);
         let base = mats.len();
         for m in &i.o.mats {
             let c = m.color.map(|x| x.max(0.0));
@@ -105,16 +123,16 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
             }
             mats.push(j);
         }
-        let cn = corner_normals(&i.m, i.o.smooth_angle);
+        let cn = corner_normals(&mesh, i.o.smooth_angle);
         let mut prims = vec![];
         for mi in 0..i.o.mats.len().max(1) {
             let mut map: HashMap<[u32; 8], u32> = HashMap::new();
             let (mut p, mut n, mut u, mut idx) = (vec![], vec![], vec![], vec![]);
             let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-            for (fi, f) in i.m.faces.iter().enumerate() {
+            for (fi, f) in mesh.faces.iter().enumerate() {
                 if (f.mat as usize).min(i.o.mats.len().max(1) - 1) != mi { continue; }
-                for t in i.m.triangulate_face(f) { for c in t {
-                    let (a, b, w) = (up(i.m.pos[f.v[c] as usize]), up(cn[fi][c]), f.uv[c]);
+                for t in mesh.triangulate_face(f) { for c in t {
+                    let (a, b, w) = (up(mesh.pos[f.v[c] as usize]), up(cn[fi][c]), f.uv[c]);
                     let key = [a.x, a.y, a.z, b.x, b.y, b.z, w.x, w.y].map(f32::to_bits);
                     let next = map.len() as u32;
                     idx.push(*map.entry(key).or_insert_with(|| { p.extend(a.to_array()); n.extend(b.to_array()); u.extend([w.x, 1.0 - w.y]); lo = lo.min(a); hi = hi.max(a); next }));
@@ -141,13 +159,12 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
             acc.push(json!({"bufferView":vi,"componentType":5125,"count":idx.len(),"type":"SCALAR"}));
             let mut pr = json!({"attributes":{"POSITION":b,"NORMAL":b+1,"TEXCOORD_0":b+2},"indices":b+3});
             if !i.o.mats.is_empty() { pr["material"] = json!(base + mi); }
-            if piece == 0 { prims.push(pr); } else { extra.push((nodes.len(), format!("{} piece {}", i.o.name, piece + 1), pr)); }
+            if piece == 0 { prims.push(pr); } else { extra.push((nodes.len(), format!("{} material {} piece {}", name, mi + 1, piece + 1), pr)); }
             }
         }
-        meshes.push(json!({"name":i.o.name,"primitives":prims}));
+        meshes.push(json!({"name":name,"primitives":prims}));
         let q = i.o.quat();
-        let s = i.o.scale * k;
-        nodes.push(json!({"name":i.o.name,"mesh":meshes.len()-1,"translation":up(i.o.pos*k).to_array(),"rotation":[q.x,q.z,-q.y,q.w],"scale":[s.x,s.z,s.y]}));
+        nodes.push(json!({"name":name,"mesh":meshes.len()-1,"translation":up((i.o.pos + q * (pivot * i.o.scale))*k).to_array(),"rotation":[q.x,q.z,-q.y,q.w],"scale":[1,1,1],"extras":{"ruforma_id":i.o.id.to_string(),"source_name":i.o.name,"parent_id":i.o.attach.map(|id| id.to_string())}}));
     }
     // Lights shine down their own axis there, but down is not the same axis.
     let aim = |q: Quat| Quat::from_xyzw(q.x, q.z, -q.y, q.w) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
@@ -188,7 +205,11 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
                     let q = if lamp { aim(x.rot) } else { Quat::from_xyzw(x.rot.x, x.rot.z, -x.rot.y, x.rot.w) };
                     let q = if was.is_some_and(|w| w.dot(q) < 0.0) { -q } else { q };
                     was = Some(q);
-                    p.extend(up(x.pos * k).to_array()); r.extend(q.to_array()); s.extend([x.scale.x * k, x.scale.z * k, x.scale.y * k]);
+                    let (pos, scale) = if lamp { (x.pos * k, x.scale) } else {
+                        let rest = sc.get(id).unwrap();
+                        ((x.pos + x.rot * (pivots[&id] * x.scale)) * k, x.scale / rest.scale)
+                    };
+                    p.extend(up(pos).to_array()); r.extend(q.to_array()); s.extend([scale.x, scale.z, scale.y]);
                 }
                 for (path, v, t) in [("translation", p, "VEC3"), ("rotation", r, "VEC4"), ("scale", s, "VEC3")] {
                     if lamp && path == "scale" { continue; }
@@ -871,6 +892,61 @@ mod t {
             let l: Vec<_> = dom.descendants().filter(|i| i.class == "ParticleEmitter").collect();
             assert_eq!(l.len(), s.objects.iter().map(|o| o.fx.as_ref().unwrap().layers.len()).sum::<usize>());
             for i in &l { for k in ["Color", "Size", "Transparency", "Lifetime", "Speed", "Rate", "Texture", "SpreadAngle", "Acceleration"] { assert!(i.properties.contains_key(&k.into()), "{} has no {k}", i.name); } }
+        }
+    }
+    #[test]
+    fn glb_bakes_scale_and_pivots_without_moving_geometry() {
+        let mut a = Object::new("Door", build(Prim::Cube, &Prim::Cube.defaults()));
+        a.scale = Vec3::new(-2.0, 3.0, 0.5);
+        a.pos = Vec3::new(5., -3., 2.);
+        a.rot.z = 0.4;
+        let mut b = a.clone(); b.id = new_id(); b.pos.x += 8.0; b.scale.z = -0.5;
+        let scene = Scene { objects: vec![a, b], ..Default::default() };
+        let want = world(&scene.objects);
+        let bytes = glb(&scene, &items(&scene, &Default::default()), &[], 1.0).unwrap();
+        let (doc, bufs, imgs) = gltf::import_slice(bytes).unwrap();
+        let names: Vec<_> = doc.nodes().filter_map(|n| n.name()).collect();
+        assert_eq!(names, ["Door", "Door_2"]);
+        for node in doc.nodes() {
+            assert_eq!(node.transform().decomposed().2, [1., 1., 1.]);
+            for primitive in node.mesh().unwrap().primitives() {
+                let reader = primitive.reader(|b| Some(&bufs[b.index()]));
+                let bottom = reader.read_positions().unwrap().map(|p| p[1]).fold(f32::MAX, f32::min);
+                assert!(bottom.abs() < 1e-6);
+            }
+        }
+        let got = world(&imp_gltf(doc, bufs, imgs).unwrap());
+        assert!(got.0.distance(want.0) < 1e-4 && got.1.distance(want.1) < 1e-4, "{got:?} {want:?}");
+        assert!((got.2 - want.2).abs() < 1e-3);
+    }
+    #[test]
+    fn glb_preserves_scaled_geometry_around_animated_hinges() {
+        use crate::anim::*;
+        let mut a = Object::new("Hood", build(Prim::Cube, &Prim::Cube.defaults()));
+        a.scale = Vec3::new(2.0, 3.0, 0.5);
+        a.joint = Vec3::new(0., 0.75, -0.2);
+        a.pos = Vec3::new(4., 2., 3.);
+        a.keys = vec![Key::default(), Key { f: 60, rot: Quat::from_rotation_x(0.8), scale: Vec3::new(1.2, 0.8, 1.5), ..Default::default() }];
+        let scene = Scene { objects: vec![a], clip: Clip { length: 60, looped: false }, ..Default::default() };
+        let pose = posed(&scene, 60.0, &Default::default())[&scene.objects[0].id];
+        let bytes = glb(&scene, &items(&scene, &Default::default()), &[], 1.0).unwrap();
+        let (doc, bufs, _) = gltf::import_slice(bytes).unwrap();
+        let (mut p, mut r, mut s) = (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE);
+        for ch in doc.animations().next().unwrap().channels() {
+            match ch.reader(|b| Some(&bufs[b.index()])).read_outputs().unwrap() {
+                gltf::animation::util::ReadOutputs::Translations(v) => p = Vec3::from(v.last().unwrap()),
+                gltf::animation::util::ReadOutputs::Rotations(v) => r = Quat::from_array(v.into_f32().last().unwrap()),
+                gltf::animation::util::ReadOutputs::Scales(v) => s = Vec3::from(v.last().unwrap()),
+                _ => {}
+            }
+        }
+        let matrix = Mat4::from_scale_rotation_translation(s, r, p);
+        let want: Vec<_> = scene.objects[0].mesh.pos.iter().map(|v| up(pose.pos + pose.rot * (*v * pose.scale))).collect();
+        for primitive in doc.meshes().next().unwrap().primitives() {
+            for v in primitive.reader(|b| Some(&bufs[b.index()])).read_positions().unwrap() {
+                let v = matrix.transform_point3(Vec3::from(v));
+                assert!(want.iter().any(|p| p.distance(v) < 1e-4));
+            }
         }
     }
     #[test]

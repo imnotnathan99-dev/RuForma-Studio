@@ -251,6 +251,7 @@ pub fn boolean(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
     }
     untwin(&mut m);
     m.compact(&|_| false);
+    ops::recalc_normals(&mut m, None, false);
     m
 }
 /// Closed, or close enough that its open sides must be cracks.

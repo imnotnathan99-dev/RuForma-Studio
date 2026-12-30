@@ -148,7 +148,7 @@ fn switch<T: PartialEq + Copy>(ui: &mut Ui, id: &str, cur: T, items: &[(T, &str,
         let on = it.0 == cur;
         let p = ui.interact(c, ui.id().with((id, i)), Sense::click());
         if on { ui.painter().rect_filled(c.shrink2(vec2(1.0, 3.0)), 5.0, PICK); }
-        ui.painter().with_clip_rect(c).text(c.center(), Align2::CENTER_CENTER, it.1, font(if *w < 85.0 { 10.0 } else { 13.5 }), if on || p.hovered() { Color32::WHITE } else { DIM });
+        ui.painter().with_clip_rect(c).text(c.center(), Align2::CENTER_CENTER, it.1, font(if w < 85.0 { 10.0 } else { 13.5 }), if on || p.hovered() { Color32::WHITE } else { DIM });
         p.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, it.1));
         if p.clicked() { out = Some(it.0); }
         if !it.2.is_empty() { p.on_hover_text(it.2); }

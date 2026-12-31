@@ -106,6 +106,7 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 }
 
 struct App {
+    rig_dialog: bool,
     import_dialog: bool,
     import_mode: rig::character::Mode,
     health: health::Monitor,
@@ -210,7 +211,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { rig_dialog:false, import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -437,6 +438,7 @@ impl App {
             C::Open => files::pick(Pick::Open),
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
             C::Import => self.import_dialog=true,
+            C::AutoRig => self.rig_dialog=true,
             C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Rbxm, false, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
@@ -1410,6 +1412,41 @@ impl App {
                 }
             }
         }
+        if self.rig_dialog && self.stage==Stage::Editor {
+            use rig::character::Mode as Fit;
+            let mut choice=None;
+            let modal=egui::Modal::new(Id::new("rig-selection")).show(ctx,|ui|{
+                let width=(ctx.screen_rect().width()-54.).clamp(175.,345.);
+                ui.set_width(width);
+                ScrollArea::vertical().max_height((ctx.screen_rect().height()-48.).max(100.)).show(ui,|ui|{
+                    ui.heading("Auto-rig");
+                    ui.label(format!("{} selected · Include all parts of one model.",self.ed.sel.len()));
+                    if ui.button("Select all visible meshes").clicked(){
+                        self.ed.sel=self.ed.scene.objects.iter().filter(|o|o.visible && !o.locked && !o.soft() && !o.mesh.faces.is_empty() && o.skin.is_none() && o.keys.is_empty() && o.attach.is_none()).map(|o|o.id).collect();
+                    }
+                    ui.separator();
+                    for (mode,title) in [(Fit::Human,"Humanoid · standing"),(Fit::Animal,"Four legs · facing −Y"),(Fit::Rigid,"Rigid parts · robots and machines"),(Fit::Flexible,"Flexible · six linked segments")]{
+                        if ui.add_enabled(!self.ed.sel.is_empty(),Button::new(title).min_size(vec2(width,34.))).clicked(){choice=Some(mode);}
+                    }
+                    ui.label("Rigid parts uses separate pieces. Flexible bends along the longest axis.");
+                    if ui.button("Cancel").clicked(){self.rig_dialog=false;}
+                });
+            });
+            if modal.should_close(){self.rig_dialog=false;}
+            if let Some(kind)=choice {
+                self.rig_dialog=false;
+                let was=self.ed.anim;
+                self.ed.leave_anim();
+                match self.ed.atomic("Auto-rig",|ed|{
+                    let (root,count)=rig::assemble::selection(&mut ed.scene,&ed.sel,kind)?;
+                    ed.sel=vec![root];
+                    Ok(count)
+                }){
+                    Ok(count)=>{self.ed.enter_anim();self.ed.say(format!("Added {count} bones · Select a bone to pose it"));},
+                    Err(e)=>{if was{self.ed.enter_anim();}self.ed.err(e);}
+                }
+            }
+        }
         if self.import_dialog {
             use rig::character::Mode as Fit;
             let mut choice=None;
@@ -1419,7 +1456,7 @@ impl App {
                 ScrollArea::vertical().max_height((ctx.screen_rect().height()-48.).max(105.)).show(ui,|ui|{
                     ui.heading("Import model");
                     ui.label("GLB keeps existing bones, weights and motion. For static characters, choose one body per file.");
-                    for (mode,title) in [(Fit::Auto,"Auto · detect named characters"),(Fit::Human,"Humanoid · standing"),(Fit::Animal,"Four legs · facing −Y"),(Fit::Keep,"Keep original · no auto-rig")]{
+                    for (mode,title) in [(Fit::Auto,"Auto · detect named characters"),(Fit::Human,"Humanoid · standing"),(Fit::Animal,"Four legs · facing −Y"),(Fit::Rigid,"Rigid parts · robots and machines"),(Fit::Flexible,"Flexible · six linked segments"),(Fit::Keep,"Keep original · no auto-rig")]{
                         if ui.add_sized([width,34.],Button::new(title)).clicked(){choice=Some(mode);}
                     }
                     if ui.button("Cancel").clicked(){self.import_dialog=false;}

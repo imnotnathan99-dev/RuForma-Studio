@@ -14,7 +14,7 @@ pub enum Made { Film(Vec<u8>, Ref), Reference(Ref), /** A sound to finish with t
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct Step {
-    op: String, object: Option<String>, name: Option<String>,
+    op: String, object: Option<String>, name: Option<String>, targets:Vec<String>,
     shape: Option<Prim>, segments: Option<u32>, rings: Option<u32>, inner: Option<f32>,
     text: Option<String>, vertices: Vec<Vec3>, points: Vec<glam::Vec2>, radius: Option<f32>, far_only: bool, faces: Vec<Vec<u32>>,
     position: Option<Vec3>, rotation: Option<Vec3>, size: Option<Vec3>,
@@ -911,6 +911,20 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             ed.scene.get_mut(id).unwrap().keys = l;
             Ok(Some(id))
         }
+        "auto_rig" => {
+            use crate::rig::character::Mode as Fit;
+            let preset=match s.preset.as_deref(){
+                Some("humanoid")=>Fit::Human,Some("quadruped")=>Fit::Animal,
+                Some("rigid")=>Fit::Rigid,Some("flexible")=>Fit::Flexible,
+                _=>return Err("Use preset humanoid, quadruped, rigid or flexible".into()),
+            };
+            let ids=if s.targets.is_empty(){vec![find(ed,&s.object)?]}else{
+                s.targets.into_iter().map(|n|find(ed,&Some(n))).collect::<R<Vec<_>>>()?
+            };
+            let (root,n)=crate::rig::assemble::selection(&mut ed.scene,&ids,preset)?;
+            ed.told.push(format!("Rigged {} with {n} bones. Use get_scene before posing.",ed.scene.get(root).unwrap().name));
+            Ok(Some(root))
+        }
         "rig" => { let id = find(ed, &s.object)?; if s.bones.is_empty() { let to = find(ed, &s.to).map_err(|_| "give bones, or to with a model whose bones this should share")?; crate::rig::share(&mut ed.scene, id, to)?; return Ok(Some(id)); } crate::rig::rig(&mut ed.scene, id, &s.bones)?; Ok(Some(id)) }
         "act" => {
             let id = find(ed, &s.object)?;
@@ -1079,7 +1093,7 @@ fn describe(ed: &Editor) -> String {
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "project_language":scene.language.title(), "tool_guidance":"For fast Python, start with import ruforma as rf then rf.box(name,size,at,color), rf.sphere(name,radius,at,color), rf.mesh(name,vertices,faces,color), rf.ring(name,count,radius,z,size,color), or rf.step(op,**fields). No bpy in this mode. For existing objects use regular Python with bpy, real and mathutils. Rhai uses script. C++ uses cpp or script with void build(){ box(\"Base\",0,0,1,2,2,2,\"#8899aa\"); } and typed loops. Auto accepts all. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "project_language":scene.language.title(), "tool_guidance":"Supports auto_rig. When making an animatable model, finish with build op auto_rig, targets (exact mesh names for just this model), preset humanoid, quadruped, rigid (robots or separate moving parts), or flexible (six linked segments). Use rig with explicit bones for unusual anatomy. For fast Python, start with import ruforma as rf then rf.box(name,size,at,color), rf.sphere(name,radius,at,color), rf.mesh(name,vertices,faces,color), rf.ring(name,count,radius,z,size,color), or rf.step(op,**fields). No bpy in this mode. For existing objects use regular Python with bpy, real and mathutils. Rhai uses script. C++ uses cpp or script with void build(){ box(\"Base\",0,0,1,2,2,2,\"#8899aa\"); } and typed loops. Auto accepts all. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

@@ -1,5 +1,6 @@
 //! Bones inside a one-piece model, and natural movement for anything with legs, arms, wings or a tail.
 pub mod character;
+pub mod assemble;
 use crate::{anim::*, mesh::Mesh, render::Geo, scene::*};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};

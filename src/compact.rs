@@ -23,6 +23,10 @@ impl App {
     fn quick_tools(&mut self, ui: &mut Ui, docks: bool, act: &mut Option<C>) {
         ui.spacing_mut().interact_size = vec2(130., 31.);
         ui.menu_button("Project", |ui| self.menu_items(ui, "File", act));
+        if ui.button("Auto-rig").clicked() {
+            *act=Some(C::AutoRig);
+            ui.close_menu();
+        }
         ui.menu_button("Transform", |ui| {
             for (c, label) in [
                 (C::Move, "Move"),

@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum Mode { #[default] Auto, Human, Animal, Keep }
+pub enum Mode { #[default] Auto, Human, Animal, Rigid, Flexible, Keep }
 
 fn detect(label: &str, objects: &[Object]) -> Mode {
     let words = |s: &str, names: &[&str]| s.split(|c: char| !c.is_ascii_alphabetic())
@@ -142,6 +142,9 @@ pub fn prepare(objects:Vec<Object>, label:&str, mode:Mode)->R<Vec<Object>> {
     }
     let kind=if mode==Mode::Auto {detect(label,&objects)}else{mode};
     if kind==Mode::Keep {return Ok(objects)}
+    if matches!(kind,Mode::Rigid|Mode::Flexible) {
+        return super::assemble::generic(objects,kind)
+    }
     let mut sc=Scene{objects,..Default::default()};
     let Some((lo,hi))=sc.bounds(&|o|!o.mesh.faces.is_empty()) else{return Ok(sc.objects)};
     let size=hi-lo;

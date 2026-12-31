@@ -11,7 +11,7 @@ const connect = async (k) => { const c = new Client({ name: "test", version: "1"
 const app = (k, onAsk) => new Promise((ok, no) => { const w = new WebSocket(`${base.replace("http", "ws")}/app`, { headers: { Authorization: `Bearer ${k}` } }); w.on("open", () => ok(w)); w.on("error", no); w.on("message", (m) => { if (String(m) !== "pong") onAsk(JSON.parse(m), w); }); });
 
 const c = await connect(key);
-assert.deepEqual((await c.listTools()).tools.map((t) => t.name), ["get_scene", "python", "how_to", "proportions", "blueprint", "build", "screenshot", "look_around", "script", "check_model", "roblox_car", "find_sounds", "sound", "record_video", "add_reference", "see_reference", "library", "undo", "redo"]);
+assert.deepEqual((await c.listTools()).tools.map((t) => t.name), ["design_model", "get_scene", "python", "how_to", "proportions", "blueprint", "build", "screenshot", "look_around", "cpp", "script", "check_model", "roblox_car", "find_sounds", "sound", "record_video", "add_reference", "see_reference", "library", "undo", "redo"]);
 let r = await c.callTool({ name: "how_to", arguments: { topic: "vehicle" } });
 assert.ok(!r.isError && r.content[0].text.includes("wheelbase"));
 assert.ok((await c.callTool({ name: "how_to", arguments: { topic: "nope" } })).isError);
@@ -19,6 +19,8 @@ r = await c.callTool({ name: "get_scene", arguments: {} });
 assert.ok(r.isError && r.content[0].text.includes("isn't connected"));
 
 const w = await app(key, (q, w) => w.send(JSON.stringify({ id: q.id, ok: true, text: `${q.tool}:${JSON.stringify(q.args)}`, image: q.tool === "screenshot" ? "AAAA" : null })));
+r = await c.callTool({ name:"design_model", arguments:{subject:"Vessel",parts:[{name:"Body",at:[0,0,1],size:[1,1,2]}]} });
+assert.equal(JSON.parse(r.content[0].text.slice(6)).steps[0].op,"mesh");
 r = await c.callTool({ name: "build", arguments: { steps: [{ op: "add" }] } });
 assert.equal(r.content[0].text, 'build:{"steps":[{"op":"add"}]}');
 r = await c.callTool({ name: "screenshot", arguments: {} });

@@ -1,3 +1,4 @@
+import { design } from "./design";
 // MCP server for RuForma Studio. ChatGPT, Claude, Gemini or any other MCP client calls /mcp/<key>; the app holds a WebSocket open on /app with the same key.
 // The key is made by the app, 160 random bits, and picks the room the two meet in.
 import { GUIDES } from "./guides";
@@ -87,7 +88,12 @@ export class Room extends DurableObject<Env> {
         if (!TOOLS.some((t) => t.name === name)) return fail(m.id, -32602, `Unknown tool: ${name}`);
         const args = m.params?.arguments ?? {};
         if (name === "how_to") { const g = GUIDES[String((args as any).topic)]; return ok({ content: [{ type: "text", text: g ?? `There is no guide for that. There are: ${Object.keys(GUIDES).join(", ")}` }], isError: !g }); }
-        const r = name === "add_reference" ? await this.reference(args, from) : await this.ask(name, args, from);
+        let recipe;
+        if(name==="design_model"){
+          try { recipe=design(args); }
+          catch(e){return ok({isError:true,content:[{type:"text",text:String(e)}]});}
+        }
+        const r = recipe ? await this.ask("build",{steps:recipe,look:args.look===true},from) : name === "add_reference" ? await this.reference(args, from) : await this.ask(name, args, from);
         const content: object[] = [{ type: "text", text: r.text }];
         if (r.image) content.unshift({ type: "image", data: r.image, mimeType: "image/jpeg" });
         return ok({ content, isError: !r.ok });

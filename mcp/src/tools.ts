@@ -1,3 +1,4 @@
+import { guidance, designTool, pythonTip } from "./design";
 // What a connected AI (ChatGPT, Claude, Gemini or any other MCP client) can do in RuForma Studio. The app checks every value again before using it.
 import { GUIDES } from "./guides";
 
@@ -196,7 +197,7 @@ const soundLayer = {
 const none = { type: "object", properties: {}, additionalProperties: false };
 const nameOf = (d: string) => str(d);
 
-export const TOOLS = [
+export const TOOLS = [designTool,
   {name:"send_to_imo",title:"Send model to IMO",description:"Send visible geometry, textures and clips once to the user-paired IMO inbox. Requires explicit in-app permission. Never request passwords or codes.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}},
   {
     "name": "scenes",
@@ -312,7 +313,7 @@ export const TOOLS = [
     name: "python",
     title: "Model with Python",
     description:
-      "Use only the embedded Python subset. No pip or full Blender. Start small. In 1.0.37+ bpy, bmesh, math, mathutils, Vector, Matrix and real are ready. Example: real.box('Base', (4,2,1), at=(0,0,0.5), material='#506090'). New helpers real.sphere(name,radius), real.cylinder(name,radius,height), real.cone(name,radius,height), real.torus(name,major_radius,minor_radius), real.mesh(name,vertices,faces) accept at and material. On error inspect last_build and fix the exact line using edit. If busy wait before retrying.\n" +
+      pythonTip + "Use only the embedded Python subset. No pip or full Blender. Start small. In 1.0.37+ bpy, bmesh, math, mathutils, Vector, Matrix and real are ready. Example: real.box('Base', (4,2,1), at=(0,0,0.5), material='#506090'). New helpers real.sphere(name,radius), real.cylinder(name,radius,height), real.cone(name,radius,height), real.torus(name,major_radius,minor_radius), real.mesh(name,vertices,faces) accept at and material. On error inspect last_build and fix the exact line using edit. If busy wait before retrying.\n" +
       "import real adds shaping tools that save most of the typing. They return ordinary Blender objects:\n" +
       "real.mat('#7a1020', metallic, roughness, glow, alpha). Give it, or a hex color, as material below.\n" +
       "real.loft(name, sections, material, mirror=True): a skin over cross sections, each a list of [x, y, z]. With mirror they are only the +X half from bottom middle to top middle. For bodies, hulls, wings, bottles, limbs.\n" +
@@ -466,7 +467,7 @@ export const TOOLS = [
   },
 ];
 
-export const INSTRUCTIONS =
+export const INSTRUCTIONS = guidance +
   "RuForma Studio is a 3D modeling app running on the user's computer. Z is up, the front faces -Y, and right is +X. The floor is at z = 0, and positions are object centers, so a 2-unit cube resting on the floor sits at z = 1. " +
   "Call get_scene before changing an existing scene.\n\n" +
   "Build like a skilled 3D modeler. Do not assemble things out of stacked primitives such as cubes, spheres and cylinders. That looks crude, and users have asked for real modeling. Instead:\n" +
@@ -476,7 +477,7 @@ export const INSTRUCTIONS =
   "3. Shape it with faces: extrude, then scale the new end (far_only) to taper, and repeat to grow necks, legs, roofs and blades. Inset then extrude inward for windows, panels and sockets.\n" +
   "4. Cut openings with boolean, and round hard edges with a small Bevel modifier. Use Subsurf for organic forms, Mirror for symmetry, Array for repeats and Solidify for thin shells.\n" +
   "5. Add the small details that sell it: trims, seams, frames, bolts and thickness on edges, and use texture for brick, wood, stone, metal, fabric and ground instead of flat color.\n" +
-  "6. Every python, cpp, build and script answers with a picture and a list of mistakes. Fix what looks wrong: gaps, wrong scale, flat or blocky areas, missing detail. Do at least two rounds.\n" +
+  "6. Inspect results even when previews are skipped. Fix what looks wrong: gaps, wrong scale, flat or blocky areas, missing detail. Do at least two rounds.\n" +
   "Work fast by planning first and then sending a lot at once: the whole model in one large script, then one or two large rounds of detail sent as edits to it. Don't build part by part with a look after each. Fewer calls, more in each, and never less detail.\n" +
   "For animals, people and creatures, make the whole body as one sculpt of 25 to 80 shapes: ribcage, belly, hips, neck, skull, muzzle, jaw, cheeks, brow, ears with a Cut inside, and for each leg the thigh or shoulder, lower leg, foot and toes, bent where the real animal bends. Study real anatomy and proportions, turn the head and stagger the legs so it isn't stiff, color it with shape colors and Paint, and give it fur if it has any. Make eyes as separate glossy balls set into sockets with a pupil and a small highlight, and add claws, nose, whiskers and teeth. Then rig it and use act, so it walks on real legs.\n" +
   "If the user or the scene has a reference, call see_reference first and compare your pictures with it.\n" +

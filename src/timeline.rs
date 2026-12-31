@@ -181,7 +181,7 @@ impl Timeline {
         let s = ui.interact(ruler.expand2(vec2(0.0, 2.0)), Id::new("ruler"), Sense::click_and_drag());
         if let Some(p) = s.interact_pointer_pos().filter(|_| s.is_pointer_button_down_on() || s.clicked()) { ed.play = false; ed.seek(f(p.x).round()); }
         s.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, "Playhead"));
-        let step = [6.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0f32].into_iter().find(|s| s / shown * (x1 - x0) > 46.0).unwrap_or(2400.0);
+        let step = [6.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,3600.,18000.,36000.,108000.,216000.0f32].into_iter().find(|s| s / shown * (x1 - x0) > 46.0).unwrap_or(2400.0);
         let p = ui.painter().with_clip_rect(Rect::from_min_max(pos2(r.left() + names, r.top()), r.max));
         let mut t = (off / step).floor() * step;
         while t <= off + shown + 0.5 {

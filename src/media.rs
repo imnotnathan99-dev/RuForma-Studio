@@ -13,7 +13,7 @@ pub struct Media {
     pub python_pending: bool,
     /// The last film's answer, for an AI that had to come back for it.
     late: Option<Result<(String, Option<String>), String>>,
-    film: Option<(Vec<u8>, Arc<Ref>)>,
+    film: Option<(Arc<crate::video::Movie>, Arc<Ref>)>,
     pub film_open: bool, pub sounds_open: bool, pub hide_refs: bool,
     /// What is on the graphics chip: one picture for each reference, and which it is.
     tex: HashMap<u64, (u64, TextureHandle)>,
@@ -34,6 +34,10 @@ impl Media {
     /// Phones lose their pictures along with the screen.
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn forget(&mut self) { self.tex.clear(); }
+    pub fn scene_movie(&mut self,ed:&Editor){
+        self.ask=((ed.scene.clip.length as f32/crate::anim::FPS).clamp(0.5,14400.),0,false);
+        self.film_open=true;
+    }
     pub fn filming(&self) -> bool { self.jobs.iter().any(|j| j.film) }
     pub fn busy(&self) -> bool { !self.jobs.is_empty() }
     pub fn wait(&mut self, id: String, rx: Receiver<Result<Done, String>>, film: bool) { self.jobs.push(Job { id: Some(id), rx, at: Instant::now(), film }); }
@@ -131,21 +135,42 @@ impl Media {
                 ui.vertical_centered(|ui| self.paint(ui, &r, 0, w, h));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if primary(ui, "Save video").clicked() {
+                    if primary(ui, "Save MP4").clicked() {
+                        #[cfg(any(target_os="android",target_os="ios"))]
+                        files::written(&b.0);
+                        #[cfg(not(any(target_os="android",target_os="ios")))]
+                        {
                         let n = ed.path.as_ref().and_then(|p| p.file_stem()).map_or("RuForma Studio".into(), |s| s.to_string_lossy().to_string());
-                        if let Some(p) = files::target(&n, "mp4") { match std::fs::write(&p, &b) { Ok(()) => { files::written(&p); ed.say("Video saved"); } Err(e) => ed.err(format!("Couldn't save the video. {e}")) } }
+                        if let Some(p) = files::target(&n, "mp4") { match std::fs::copy(&b.0, &p) { Ok(_) => { files::written(&p); ed.say("Video saved"); } Err(e) => ed.err(format!("Couldn't save the video. {e}")) } }
+                        }
                     }
-                    ui.label(RichText::new(format!("{:.1} MB", b.len() as f32 / 1e6)).color(DIM));
+                    ui.label(RichText::new(format!("{:.1} MB", std::fs::metadata(&b.0).map_or(0,|m|m.len()) as f32 / 1e6)).color(DIM));
                 });
                 ui.separator();
             }
-            if self.filming() { ui.horizontal(|ui| { ui.spinner(); ui.label("Filming…"); }); return; }
-            if self.ask.0 == 0.0 { self.ask = (if ed.scene.animated() { (ed.scene.clip.length as f32 / 60.0).min(30.0) } else { 6.0 }, 0, !ed.scene.animated()); }
-            ui.horizontal(|ui| { ui.label("Length"); ui.add(DragValue::new(&mut self.ask.0).speed(0.05).range(0.5..=30.0).max_decimals(1).suffix(" s")); });
+            if self.filming() {
+                if self.python_pending {ui.label("Building…");return;}
+                use std::sync::atomic::Ordering::Relaxed;
+                ui.add(ProgressBar::new(crate::video::PROGRESS.load(Relaxed) as f32/10000.).show_percentage());
+                ui.label("Rendering MP4. Keep RuForma open.");
+                if ui.button("Finish at current frame").clicked(){crate::video::STOP.store(true,Relaxed);}
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                return;
+            }
+            if self.ask.0 == 0.0 { self.ask = (if ed.scene.animated() { (ed.scene.clip.length as f32 / 60.0).clamp(0.5,14400.0) } else { 6.0 }, 0, !ed.scene.animated()); }
+            ui.horizontal(|ui| { ui.label("Length"); ui.add(DragValue::new(&mut self.ask.0).speed(0.05).range(0.5..=14400.0).max_decimals(1).suffix(" s")); });
+            ui.horizontal_wrapped(|ui|{
+                for (label,t) in [("Scene",ed.scene.clip.length as f32/crate::anim::FPS),("1 min",60.),("10 min",600.),("1 h",3600.),("4 h",14400.)]{
+                    if ui.button(label).clicked(){self.ask.0=t.clamp(0.5,14400.);if label=="Scene"{self.ask.2=false;}}
+                }
+            });
+            let seconds=self.ask.0 as u32;
+            ui.label(format!("{:02}:{:02}:{:02}  ·  MP4  /  30 fps",seconds/3600,seconds/60%60,seconds%60));
+            if seconds>=600 {ui.label("Long exports may take hours. Keep the app open and allow several GB of free space.");}
             if let Some(s) = segments(ui, "film shape", self.ask.1, &[(0, "Wide".into(), "960 x 540"), (1, "Tall".into(), "For phones"), (2, "Square".into(), "720 x 720")], 32.0) { self.ask.1 = s; }
             ui.checkbox(&mut self.ask.2, "Circle around the scene");
             ui.add_space(4.0);
-            if primary(ui, "Record").clicked() {
+            if primary(ui, "Render MP4").clicked() {
                 let a = json!({ "length": self.ask.0, "shape": NAMES[self.ask.1], "orbit": if self.ask.2 { 360 } else { 0 } });
                 match agent::run(ed, "record_video", &a) { Ok(agent::Out::Later(rx)) => self.jobs.push(Job { id: None, rx, at: Instant::now(), film: true }), Err(e) => ed.err(e), _ => {} }
             }

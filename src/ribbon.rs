@@ -167,12 +167,12 @@ impl App {
         }));
 
         let items: Vec<Item> = match tab {
-            1 => vec![Cmd(C::AddKey,"Key"),Cmd(C::Attach,"Attach"),Cmd(C::Detach,"Detach"),Cmd(C::Record,"Record"),Sep,Cmd(C::Sfx,"Audio"),Cmd(C::FrameSel,"Focus")],
+            1 => vec![Cmd(C::AddKey,"Key"),Cmd(C::AutoRig,"Auto-rig"),Cmd(C::Record,"MP4"),Cmd(C::Sfx,"Audio"),Sep,Cmd(C::Attach,"Attach"),Cmd(C::Detach,"Detach"),Cmd(C::FrameSel,"Focus")],
             2 => vec![Cmd(C::ShadeM,"Material"),Cmd(C::Panel,"Properties"),Cmd(C::UvWin,"UV layout"),Cmd(C::Checker,"Checker"),Cmd(C::Tab,"Edit"),Sep,Cmd(C::UvSmart,"Unwrap"),Cmd(C::UvBox,"Box UV"),Cmd(C::UvCyl,"Cylinder"),Cmd(C::UvSphere,"Sphere"),Cmd(C::UvView,"Project")],
             3 => vec![Cmd(C::Import,"Model"),Cmd(C::AddRef,"Reference"),Cmd(C::Open,"Project"),Cmd(C::Sfx,"Audio"),Sep,Cmd(C::Link,"AI link"),Cmd(C::SaveAs,"Save as"),Cmd(C::Export,"Export")],
             4 => vec![Cmd(C::Panel,"Panels"),Cmd(C::All,"Select all"),Cmd(C::None,"Clear"),Cmd(C::Hide,"Hide"),Cmd(C::Unhide,"Reveal"),Sep,Cmd(C::Join,"Join"),Cmd(C::SepLoose,"Separate"),Cmd(C::Dup,"Duplicate"),Cmd(C::Delete,"Delete"),Cmd(C::FrameAll,"Frame all")],
             _ => match (match self.ed.mode {Mode::Edit=>2,Mode::Sculpt=>3,_=>0}) {
-            0 => vec![Cmd(C::AddMenu,"Add"), Cmd(C::Dup,"Duplicate"), Cmd(C::Delete,"Delete"), Sep, Cmd(C::Join,"Join"), Cmd(C::SepLoose,"Separate"), Cmd(C::Apply,"Apply"), Sep, Cmd(C::Vfx,"VFX · In progress"), Cmd(C::FrameAll,"Frame all")],
+            0 => vec![Cmd(C::AddMenu,"Add"),Cmd(C::FrameSel,"Focus"),Cmd(C::Dup,"Duplicate"),Sep,Cmd(C::AutoRig,"Auto-rig"),Cmd(C::CodePad,"Script"),Cmd(C::Showcase,"360°"),Sep,Cmd(C::Delete,"Delete"), Cmd(C::Join,"Join"), Cmd(C::SepLoose,"Separate"), Cmd(C::Apply,"Apply"), Sep, Cmd(C::Vfx,"VFX · In progress"), Cmd(C::FrameAll,"Frame all")],
             1 => vec![Cmd(C::Join, "Join"), Cmd(C::SepLoose, "Separate"), Cmd(C::Smooth, "Smooth"), Cmd(C::Flat, "Flat"), Sep, Cmd(C::Union, "Union"), Cmd(C::Sub, "Subtract"), Cmd(C::Inter, "Intersect"), Sep, Cmd(C::ApplyMods, "Apply"), Cmd(C::OriginCenter, "Center")],
             2 => vec![Cmd(C::SV, "Points"), Cmd(C::SE, "Edges"), Cmd(C::SF, "Faces"), Sep, Cmd(C::Extrude, "Extrude"), Cmd(C::Inset, "Inset"), Cmd(C::Bevel, "Bevel"), Cmd(C::Loop, "Loop cut"), Cmd(C::Knife, "Knife"), Cmd(C::Subdivide, "Divide"), Cmd(C::Bridge, "Bridge"), Cmd(C::Fill, "Fill"), Cmd(C::MergeC, "Merge"), Cmd(C::FlipN, "Flip")],
             3 => vec![Cmd(C::Remesh, "Remesh"), Cmd(C::Smooth, "Smooth"), Cmd(C::Flat, "Flat")],

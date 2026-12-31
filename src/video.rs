@@ -83,14 +83,32 @@ pub fn aac(s: &[f32]) -> Vec<Vec<u8>> {
 fn atom(n: &[u8; 4], l: &[&[u8]]) -> Vec<u8> { let k: usize = l.iter().map(|x| x.len()).sum(); let mut o = ((k + 8) as u32).to_be_bytes().to_vec(); o.extend(n); for x in l { o.extend(*x); } o }
 fn be(l: &[u32]) -> Vec<u8> { l.iter().flat_map(|x| x.to_be_bytes()).collect() }
 /// Takes pictures one at a time and becomes a finished film.
-pub struct Film { enc: Encoder, w: usize, h: usize, fps: u32, sps: Vec<u8>, pps: Vec<u8>, v: Vec<(Vec<u8>, bool)> }
+use std::io::{Write, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool,AtomicU32};
+pub static PROGRESS:AtomicU32=AtomicU32::new(0);
+pub static STOP:AtomicBool=AtomicBool::new(false);
+pub struct Movie(pub std::path::PathBuf);
+impl Drop for Movie {
+    fn drop(&mut self) { let _=std::fs::remove_file(&self.0); }
+}
+fn disk(e:std::io::Error)->String{format!("MP4 export failed. Check available storage. {e}")}
+pub struct Film {
+    file:std::io::BufWriter<std::fs::File>, movie:Movie, start:u64,
+    vc:Vec<(u64,u32)>, ac:Vec<(u64,u32)>, a:Vec<u32>, tail:Vec<f32>,
+ enc: Encoder, w: usize, h: usize, fps: u32, sps: Vec<u8>, pps: Vec<u8>, v: Vec<(u32, bool)> }
 impl Film {
     /// Sizes are rounded down to even numbers.
     pub fn new(w: usize, h: usize, fps: u32) -> Result<Film, String> {
         let (w, h) = (w & !1, h & !1);
         let bits = (w * h) as f32 * fps as f32 * 0.16;
         let c = EncoderConfig::new().bitrate(BitRate::from_bps(bits as u32)).max_frame_rate(FrameRate::from_hz(fps as f32)).skip_frames(false).rate_control_mode(RateControlMode::Quality).usage_type(UsageType::ScreenContentRealTime).intra_frame_period(IntraFramePeriod::from_num_frames(fps * 2)).qp(QpRange::new(12, 34)).num_threads(1);
-        Ok(Film { enc: Encoder::with_api_config(OpenH264API::from_source(), c).map_err(|e| e.to_string())?, w, h, fps, sps: vec![], pps: vec![], v: vec![] })
+        let path=crate::files::scratch(&format!("RuForma-{}-{}.mp4",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(), crate::scene::new_id())).ok_or("No video storage")?;
+        let mut file=std::io::BufWriter::new(std::fs::File::create_new(&path).map_err(disk)?);
+        let movie=Movie(path);
+        let top=atom(b"ftyp", &[b"isom", &512u32.to_be_bytes(), b"isomiso2avc1mp41"]);
+        file.write_all(&top).map_err(disk)?;
+        file.write_all(b"\0\0\0\x01mdat\0\0\0\0\0\0\0\0").map_err(disk)?;
+        Ok(Film { file,movie,start:top.len() as u64,vc:vec![],ac:vec![],a:vec![],tail:vec![],enc: Encoder::with_api_config(OpenH264API::from_source(), c).map_err(|e| e.to_string())?, w, h, fps, sps: vec![], pps: vec![], v: vec![] })
     }
     pub fn add(&mut self, i: &egui::ColorImage) -> Result<(), String> {
         let rgb: Vec<u8> = i.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
@@ -99,33 +117,41 @@ impl Film {
         let o = self.enc.encode_at(&y, Timestamp::from_millis(self.v.len() as u64 * 1000 / self.fps as u64)).map_err(|e| e.to_string())?.to_vec();
         let (mut d, mut key) = (vec![], false);
         for n in nals(&o) { match n[0] & 31 { 7 => self.sps = n.to_vec(), 8 => self.pps = n.to_vec(), k => { key |= k == 5; d.extend((n.len() as u32).to_be_bytes()); d.extend(n); } } }
-        self.v.push((d, key));
+        if d.is_empty(){return Err("Encoder skipped a frame".into())}
+        if self.v.len()%self.fps as usize==0 { self.vc.push((self.file.stream_position().map_err(disk)?,0)); }
+        self.file.write_all(&d).map_err(disk)?;
+        self.vc.last_mut().unwrap().1+=1;
+        self.v.push((d.len() as u32,key));
         Ok(())
     }
-    /// The film with this sound, stereo and interleaved, or none.
-    pub fn finish(self, sound: Option<&[f32]>) -> Result<Vec<u8>, String> {
-        if self.v.is_empty() || self.sps.len() < 4 { return Err("nothing was filmed".into()); }
-        let a = sound.map(aac).unwrap_or_default();
-        let top = atom(b"ftyp", &[b"isom", &512u32.to_be_bytes(), b"isomiso2avc1mp41"]);
-        let (n, fps) = (self.v.len(), self.fps);
-        let mut data = vec![];
-        // A second of pictures, then a second of sound, so players never have to look far ahead.
-        let (mut vc, mut ac): (Vec<(usize, u32)>, Vec<(usize, u32)>) = (vec![], vec![]);
-        let (mut vi, mut ai, mut t) = (0, 0, 0);
-        let base = top.len() + 8;
-        while vi < n || ai < a.len() {
-            t += 1;
-            let e = ((t * fps) as usize).min(n);
-            if e > vi { vc.push((base + data.len(), (e - vi) as u32)); for x in &self.v[vi..e] { data.extend(&x.0); } vi = e; }
-            let e = if vi == n { a.len() } else { ((t * RATE / 1024) as usize).min(a.len()) };
-            if e > ai { ac.push((base + data.len(), (e - ai) as u32)); for x in &a[ai..e] { data.extend(x); } ai = e; }
+    // Carry the overlap and partial stereo block across chunk boundaries.
+    pub fn audio(&mut self,samples:&[f32],last:bool)->Result<(),String>{
+        let old=if self.tail.is_empty(){0}else{1};
+        self.tail.extend_from_slice(samples);
+        let full=self.tail.len()/2048;
+        let end=if last{self.tail.len()}else{full*2048};
+        if full<=old && !last{return Ok(())}
+        let packets=aac(&self.tail[..end]);
+        let count=if last{packets.len()}else{full};
+        self.ac.push((self.file.stream_position().map_err(disk)?,(count-old) as u32));
+        for packet in &packets[old..count]{
+            self.file.write_all(packet).map_err(disk)?;
+            self.a.push(packet.len() as u32);
         }
+        self.tail.drain(..full.saturating_sub(1)*2048);
+        Ok(())
+    }
+    pub fn finish(mut self, sound: Option<&[f32]>) -> Result<Movie, String> {
+        if self.v.is_empty() || self.sps.len()<4 || self.pps.is_empty(){return Err("Nothing was filmed".into())}
+        if let Some(pcm)=sound {self.audio(pcm,true)?;}
+        let (n,fps)=(self.v.len(),self.fps);
+        let (vc,ac,a)=(&self.vc,&self.ac,&self.a);
         let ms = (n as u64 * 1000 / fps as u64) as u32;
         let full = |n: &[u8; 4], l: &[u32]| atom(n, &[&be(l)]);
         let grid = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000];
-        let stsc = |c: &[(usize, u32)]| { let mut l = vec![0, c.len() as u32]; for (i, x) in c.iter().enumerate() { l.extend([i as u32 + 1, x.1, 1]); } full(b"stsc", &l) };
-        let stco = |c: &[(usize, u32)]| { let mut l = vec![0, c.len() as u32]; l.extend(c.iter().map(|x| x.0 as u32)); full(b"stco", &l) };
-        let trak = |id: u32, size: [u32; 2], loud: u32, rate: u32, len: u32, skip: u32, kind: &[u8; 4], head: Vec<u8>, desc: Vec<u8>, stts: Vec<u32>, sizes: Vec<u32>, sync: Option<Vec<u32>>, chunks: &[(usize, u32)]| {
+        let stsc = |c: &[(u64, u32)]| { let mut l = vec![0, c.len() as u32]; for (i, x) in c.iter().enumerate() { l.extend([i as u32 + 1, x.1, 1]); } full(b"stsc", &l) };
+        let stco = |c: &[(u64, u32)]| { let mut l = vec![0, c.len() as u32]; l.extend(c.iter().flat_map(|x|[(x.0>>32) as u32,x.0 as u32])); full(b"co64", &l) };
+        let trak = |id: u32, size: [u32; 2], loud: u32, rate: u32, len: u32, skip: u32, kind: &[u8; 4], head: Vec<u8>, desc: Vec<u8>, stts: Vec<u32>, sizes: Vec<u32>, sync: Option<Vec<u32>>, chunks: &[(u64, u32)]| {
             let mut k = vec![3, 0, 0, id, 0, ms, 0, 0, 0, loud]; k.extend(grid); k.extend([size[0] << 16, size[1] << 16]);
             let mut z = vec![0, 0, sizes.len() as u32]; z.extend(sizes);
             let mut st = vec![atom(b"stsd", &[&be(&[0, 1]), &desc]), full(b"stts", &stts)];
@@ -141,14 +167,20 @@ impl Film {
         let colr = atom(b"colr", &[b"nclx", &[0, 6, 0, 6, 0, 6, 0]]);
         let avc1 = atom(b"avc1", &[&be(&[0, 1, 0, 0, 0, 0, w << 16 | h, 0x48_0000, 0x48_0000, 0, 1 << 16]), &[0; 30], &[0, 24, 0xFF, 0xFF], &avcc, &colr]);
         let mut parts = vec![{ let mut k = vec![0, 0, 0, 1000, ms, 0x10000, 0x0100_0000, 0, 0]; k.extend(grid); k.extend([0, 0, 0, 0, 0, 0, 3]); full(b"mvhd", &k) }];
-        parts.push(trak(1, [w, h], 0, fps * 512, n as u32 * 512, 0, b"vide", full(b"vmhd", &[1, 0, 0]), avc1, vec![0, 1, n as u32, 512], self.v.iter().map(|x| x.0.len() as u32).collect(), Some(self.v.iter().enumerate().filter(|x| x.1.1).map(|x| x.0 as u32 + 1).collect()), &vc));
+        parts.push(trak(1, [w, h], 0, fps * 512, n as u32 * 512, 0, b"vide", full(b"vmhd", &[1, 0, 0]), avc1, vec![0, 1, n as u32, 512], self.v.iter().map(|x| x.0).collect(), Some(self.v.iter().enumerate().filter(|x| x.1.1).map(|x| x.0 as u32 + 1).collect()), &vc));
         if !a.is_empty() {
             // Low complexity, 44.1 kHz, stereo.
             let esds = atom(b"esds", &[&[0; 4], &[3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0x18, 0], &256_000u32.to_be_bytes(), &192_000u32.to_be_bytes(), &[5, 2, 0x12, 0x10, 6, 1, 2]]);
             let mp4a = atom(b"mp4a", &[&be(&[0, 1, 0, 0, 2 << 16 | 16, 0, RATE << 16]), &esds]);
-            parts.push(trak(2, [0, 0], 0x0100_0000, RATE, a.len() as u32 * 1024, 1024, b"soun", full(b"smhd", &[0, 0]), mp4a, vec![0, 1, a.len() as u32, 1024], a.iter().map(|x| x.len() as u32).collect(), None, &ac));
+            parts.push(trak(2, [0, 0], 0x0100_0000, RATE, a.len() as u32 * 1024, 1024, b"soun", full(b"smhd", &[0, 0]), mp4a, vec![0, 1, a.len() as u32, 1024], a.to_vec(), None, &ac));
         }
-        Ok([top, atom(b"mdat", &[&data]), atom(b"moov", &[&parts.concat()])].concat())
+        let end=self.file.stream_position().map_err(disk)?;
+        self.file.write_all(&atom(b"moov",&[&parts.concat()])).map_err(disk)?;
+        self.file.seek(SeekFrom::Start(self.start+8)).map_err(disk)?;
+        self.file.write_all(&(end-self.start).to_be_bytes()).map_err(disk)?;
+        self.file.flush().map_err(disk)?;
+        self.file.get_ref().sync_all().map_err(disk)?;
+        Ok(self.movie)
     }
 }
 /// Splits a raw stream at its start codes.
@@ -246,7 +278,7 @@ pub fn read(p: &Path, most: usize, fps: f32, side: u32) -> Result<Clip, String> 
 mod t {
     use super::*;
     #[test]
-    fn a_film_survives_being_written_and_read() {
+    fn studio_a_film_survives_being_written_and_read() {
         let dir = std::env::temp_dir().join(format!("real-film-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.mp4");
@@ -255,7 +287,10 @@ mod t {
         // A sweep and some noise, to try the whole range.
         let mut r = 1u32;
         let s: Vec<f32> = (0..RATE * 2).flat_map(|i| { let t = i as f32 / RATE as f32; r ^= r << 13; r ^= r >> 17; r ^= r << 5; let x = (t * t * 900.0 * PI * 2.0 + t * 700.0).sin() * 0.4; [x, x * 0.5 + (r as f32 / u32::MAX as f32 - 0.5) * 0.05] }).collect();
-        std::fs::write(&f, m.finish(Some(&s)).unwrap()).unwrap();
+        m.audio(&s[..88200],false).unwrap();
+        m.audio(&s[88200..],true).unwrap();
+        assert_eq!(m.a.len(),aac(&s).len());
+        std::fs::copy(&m.finish(None).unwrap().0,&f).unwrap();
         let c = read(&f, 20, 10.0, 160).unwrap();
         assert!(c.frames.len() == 20 && (c.every - 0.1).abs() < 0.01, "{} {}", c.frames.len(), c.every);
         assert_eq!(c.frames[0].dimensions(), (160, 90));

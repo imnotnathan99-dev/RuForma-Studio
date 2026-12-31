@@ -214,7 +214,7 @@ vec3 skyBase(vec3 rd){
 }
 
 vec3 sky(vec3 rd){
-  vec3 col=skyBase(rd);
+  vec3 col=skyBase(rd)*1.14;
 
   if(rd.y>0.012){ /* a bit of clouds: sparse cumulus */
     vec3 sun=sunDirection();
@@ -226,7 +226,7 @@ vec3 sky(vec3 rd){
     float n=fbm(p);
 
     float shape=smoothstep(
-      0.49,0.74,n
+      0.43,0.69,n
     );
 
     float fade=smoothstep(
@@ -540,8 +540,8 @@ void main(){
  vec3 v=eye-wp;
  vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.235,.25,.28),length(v),true);
  vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
- float haze=.68*(1.-exp(-max(length(v)-32.,0.)*.0035));
- o=vec4(formaFilm(mix(c+a*lamps(wp,vec3(0.,0.,1.)),skyLow,haze)),1.);
+
+ o=vec4(formaFilm(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
 }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;

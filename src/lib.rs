@@ -60,7 +60,7 @@ impl Settings {
             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)); }
         }
     }
-    fn used(&mut self, p: &Path) { let s = p.display().to_string(); self.recent.retain(|r| *r != s); self.recent.insert(0, s); self.recent.truncate(8); self.save(); }
+    fn used(&mut self, p: &Path) { let s = p.display().to_string(); self.recent.retain(|r| *r != s); self.recent.insert(0, s); if !MOBILE {self.recent.truncate(30);} self.save(); }
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -589,7 +589,7 @@ impl App {
 
         self.media.windows(ctx, &mut self.ed, self.view_rect, phone);
         self.sheets(ctx, now, &mut act);
-        if !full {scenes::panel(ctx,&mut self.ed,&mut self.scenes_open);}
+        if !full {scenes::panel(ctx,&mut self.ed,&mut self.scenes_open,&mut self.media);}
         if let Some(c) = act {
             self.fx = Some(match c { C::Search | C::AddMenu | C::Export | C::Link | C::Keys => Fx::Open, C::Tab | C::Sculpt | C::ObjMode => Fx::Toggle, _ => Fx::Click });
             self.run(c, ctx, now);
@@ -1082,7 +1082,7 @@ impl App {
                 }
                 let (tx,rx)=channel();
                 let (id,tool,args)=(q.id,q.tool,q.args);
-                self.view.guests.visit(&q.from,now,vec![]);
+                self.view.guests.visit(&q.from,now,vec![]);self.view.guests.build(&q.from,now);
                 let redraw=ctx.clone();
                 let _=std::thread::Builder::new().name("build".into()).stack_size(16<<20).spawn(move || {
                     let _=tx.send(model_job(copy,&tool,&args,voxel));
@@ -1098,7 +1098,9 @@ impl App {
                 let args=serde_json::json!({"views":[q.args["view"]],"time":q.args["time"]});
                 agent::run_tracked(&mut self.ed,"look_around",&args,&mut route)
             } else { agent::run_tracked(&mut self.ed,&q.tool,&q.args,&mut route) };
-            if r.is_ok() {self.view.guests.visit(&q.from,now,route);}
+            if r.is_ok() {self.view.guests.visit(&q.from,now,route);
+                if matches!(q.tool.as_str(),"build"|"design_model"|"rig_model"|"python"|"cpp"|"script"){self.view.guests.build(&q.from,now);}
+            }
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
@@ -1365,6 +1367,11 @@ impl App {
                     Some(MenuAct::New(s,language)) => {self.start(s, now); self.ed.scene.language=language;},
                     Some(MenuAct::Open) => self.run(C::Open, ctx, now),
                     Some(MenuAct::Import) => self.run(C::Import, ctx, now),
+                    Some(MenuAct::Changed(old,new))=>{
+                        self.set.recent.retain(|s|s!=&old);
+                        if let Some(p)=new {self.set.used(&p);}else{self.set.save();}
+                        self.cards.clear();
+                    },
                     Some(MenuAct::Recent(p)) => self.open(Path::new(&p), now),
                     Some(MenuAct::Donate) => self.donations.open=true,
                     Some(MenuAct::Settings) => self.music_open=true,

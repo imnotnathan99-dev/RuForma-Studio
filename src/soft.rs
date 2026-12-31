@@ -237,7 +237,7 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
     let far = |o: &DrawObj| (o.model.transform_point3((o.bb.0 + o.bb.1) * 0.5) - eye).dot(fwd);
     let mut clear: Vec<&DrawObj> = f.objs.iter().filter(|o| o.mats.iter().any(|m| m.color[3] < 0.999)).collect();
     clear.sort_by(|a, b| far(b).total_cmp(&far(a)));
-    let fog = (f.cam.dist * 4.0).max(260.0);
+
     let px = split(bh, |rows| {
         let mut col = Vec::with_capacity(rows.len() * bw);
         let mut dep = Vec::with_capacity(rows.len() * bw);
@@ -246,6 +246,12 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
             let s = d.dot(day.dir).max(0.0);
             let (mut c, mut z) = (l.sky(d) + day.sun * (s.powf(900.0) * 4.0 + s.powf(24.0) * 0.12), 1.0);
             if f.sky.plain { c = Vec3::splat(0.36); }
+            else if d.z>0.02 {
+                let q=d.truncate()/(d.z+0.19);
+                let n=(q.x*2.3+(q.y*1.8).sin()).sin()*(q.y*2.7+(q.x*1.7).sin()).sin();
+                let detail=(q.x*11.+q.y*6.).sin()*(q.y*14.).sin();
+                c=c.lerp(day.up*1.25+day.sun*0.7,step(0.14,0.68,n+detail*0.12)*step(0.02,0.3,d.z)*0.82);
+            }
             let t = -o.z / d.z;
             let p = o + d * t;
             if f.sky.base && t > 0.0 && p.x.abs() < PLATE && p.y.abs() < PLATE {
@@ -255,8 +261,8 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
                     // Squares smaller than a pixel blend into one grey.
                     let k = odd + (0.5 - odd) * step(0.3, 1.0, f.cam.px(p, bh as f32) / d.z.abs().max(1e-3) / 2.0);
                     let g = Vec3::splat(0.235 + 0.165 * k) * (l.amb(Vec3::Z) + day.sun * day.dir.z.max(0.0) * l.shade(p, Vec3::Z) + l.lamps(p, Vec3::Z));
-                    let e = (p - eye).length() / fog;
-                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z)) } else { g.lerp(day.low, 1.0 - (-e * e).exp()) }, q.z / q.w);
+
+                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z)) } else { g }, q.z / q.w);
                 }
             }
             col.push(show(c));

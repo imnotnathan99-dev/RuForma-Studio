@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const FPS: f32 = 60.0;
 /// Two minutes.
-pub const MAX: u32 = 7200;
+pub const MAX: u32 = 60 * 60 * 60 * 4;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Ease { Linear, #[default] Sine, Quad, Cubic, Expo, Back, Bounce, Elastic, Hold }

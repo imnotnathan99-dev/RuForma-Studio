@@ -7,15 +7,31 @@ fn section(name:String,parent:Option<String>,from:Vec3,to:Vec3,r:f32)->BoneIn{
     BoneIn{name,parent,from,to,thickness:Some(r.max(0.0001))}
 }
 
-fn chain(lo:Vec3,hi:Vec3)->Vec<BoneIn>{
+fn chain(lo:Vec3,hi:Vec3,objects:&[Object])->Vec<BoneIn>{
     let d=hi-lo;
     let axis=if d.z>=d.x.max(d.y){Vec3::Z}else if d.x>=d.y{Vec3::X}else{Vec3::Y};
     let start=(lo+hi-axis*d)*0.5;
     let stride=axis*d/6.;
+    // Fit intermediate joints to the local cross-section of bent meshes.
+    let mut bounds=[(Vec3::splat(f32::INFINITY),Vec3::splat(f32::NEG_INFINITY));7];
+    for o in objects {
+        let mat=o.mat();
+        for v in &o.mesh.pos{
+            let p=mat.transform_point3(*v);
+            let index=((p-start).dot(axis)/stride.length()).round().clamp(0.,6.) as usize;
+            let b=&mut bounds[index];
+            b.0=b.0.min(p);b.1=b.1.max(p);
+        }
+    }
+    let joint=|i:usize|{
+        let p=start+stride*i as f32;
+        let (a,b)=bounds[i];
+        if a.is_finite(){p+((a+b)*0.5-p)*(Vec3::ONE-axis)}else{p}
+    };
     let mut plan=Vec::new();
     for i in 0..6 {
-        let p=start+stride*i as f32;
-        plan.push(section(format!("Segment {}",i+1),(i>0).then(||format!("Segment {i}")),p,p+stride,stride.length()*0.55));
+        let p=joint(i);
+        plan.push(section(format!("Segment {}",i+1),(i>0).then(||format!("Segment {i}")),p,joint(i+1),stride.length()*0.55));
     }
     plan
 }
@@ -103,7 +119,7 @@ pub(super) fn generic(objects:Vec<Object>,kind:Mode)->R<Vec<Object>>{
     let (lo,hi)=s.bounds(&|_|true).ok_or("No geometry selected")?;
     if !(hi-lo).is_finite() || (hi-lo).max_element()<0.002{return Err("Increase the size of this model before rigging".into())}
     let n=s.objects.len();
-    let (plan,groups)=if kind==Mode::Rigid{mechanical(&s.objects)?}else{(chain(lo,hi),Vec::new())};
+    let (plan,groups)=if kind==Mode::Rigid{mechanical(&s.objects)?}else{(chain(lo,hi,&s.objects),Vec::new())};
     let root=if kind==Mode::Rigid && n>1 {groups.iter().position(|g|g.first()==Some(&0)).unwrap_or(0)}else{0};
     let root_id=s.objects[root].id;
     let mut temp=Scene{objects:vec![s.objects[root].clone()],..Default::default()};

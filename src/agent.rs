@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub enum Out { Text(String), Shot, /** A picture in base64. */ Pic(String, String), /** The answer comes later. */ Later(std::sync::mpsc::Receiver<R<Done>>) }
 /// Slow work, finished on another thread.
 pub struct Done { pub text: String, pub image: Option<String>, pub what: Made }
-pub enum Made { Film(Vec<u8>, Ref), Reference(Ref), /** A sound to finish with the recordings it needs. */ Sound(Value, Vec<crate::clips::Clip>), /** What a script made, and how it was called. */ Scene(Box<crate::py::Made>, Value), Text }
+pub enum Made { Film(std::sync::Arc<crate::video::Movie>, Ref), Reference(Ref), /** A sound to finish with the recordings it needs. */ Sound(Value, Vec<crate::clips::Clip>), /** What a script made, and how it was called. */ Scene(Box<crate::py::Made>, Value), Text }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
@@ -379,9 +379,9 @@ fn find_sounds(a: &Value) -> R<Out> {
 fn record(ed: &mut Editor, a: &Value) -> R<Out> {
     let f = |k: &str, d: f32, lo: f32, hi: f32| -> R<f32> { match a.get(k).filter(|v| !v.is_null()) { Some(v) => v.as_f64().map(|v| v as f32).filter(|v| (lo..=hi).contains(v)).ok_or_else(|| format!("{k} must be from {lo} to {hi}")), None => Ok(d) } };
     let clip = ed.scene.clip.length as f32 / crate::anim::FPS;
-    let from = f("start", 0.0, 0.0, 120.0)?;
-    let secs = f("length", if ed.scene.animated() { clip.clamp(0.3,30.0) } else { 6.0 }, 0.3, 30.0)?;
-    let orbit = f("orbit", if ed.scene.animated() || a.get("from").is_some() { 0.0 } else { 360.0 }, -1080.0, 1080.0)?;
+    let from = f("start", 0.0, 0.0, 14400.0)?;
+    let secs = f("length", if ed.scene.animated() || !ed.scene.shots.is_empty() { clip.clamp(0.3,14400.0) } else { 6.0 }, 0.3, 14400.0)?;
+    let orbit = f("orbit", if ed.scene.animated() || !ed.scene.shots.is_empty() || a.get("from").is_some() { 0.0 } else { 360.0 }, -1080.0, 1080.0)?;
     let size = match a["shape"].as_str().unwrap_or("wide") { "wide" => (960, 540), "tall" => (540, 960), "square" => (720, 720), x => return Err(format!("shape can't be \"{x}\"")) };
     let mut e = craft::double(ed, Some(from));
     e.fx_t = from as f64;
@@ -393,6 +393,8 @@ fn record(ed: &mut Editor, a: &Value) -> R<Out> {
     let chase = match a["chase"].as_str() { Some(n) => Some(find(ed, &Some(n.into()))?), None => None };
     let loud = a["sound"].as_bool().unwrap_or(true);
     let (tx, rx) = std::sync::mpsc::channel();
+    crate::video::STOP.store(false,std::sync::atomic::Ordering::Relaxed);
+    crate::video::PROGRESS.store(0,std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || { let _ = tx.send(film(e, Shoot { from, secs, orbit, size, cam, to, loud, chase })); });
     Ok(Out::Later(rx))
 }
@@ -404,7 +406,10 @@ pub fn film(mut e: Editor, s: Shoot) -> R<Done> {
     let (mut few, mut small) = (vec![], vec![]);
     let turn = e.cam;
     let clip = e.scene.clip.length as f32;
-    let each = (n / 90).max(2);
+    let each = n.div_ceil(90).max(2);
+    let has=s.loud && e.scene.sounds.iter().any(|x| !x.plays.is_empty());
+    let mut frames=0;
+    let mut audio_start=0;
     for i in 0..n {
         let t = i as f32 / RATE as f32;
         let k = i as f32 / (n - 1) as f32;
@@ -427,15 +432,27 @@ pub fn film(mut e: Editor, s: Shoot) -> R<Done> {
         out.add(&p)?;
         if i % n.div_ceil(9).max(1) == 0 && few.len() < 9 { few.push(half(&p)); }
         if i % each == 0 { small.push(Arc::new(Tex { name: String::new(), bytes: jpeg_bytes(&half(&p), 480)?, id: new_id() })); }
+        frames=i+1;
+        let last=frames==n || (frames>=2 && crate::video::STOP.load(std::sync::atomic::Ordering::Relaxed));
+        if has && (last || frames%RATE as usize==0) {
+            let count=(frames-audio_start)*(crate::sfx::RATE/RATE) as usize*2;
+            let mut pcm=mix_chunk(&e.scene,s.from+audio_start as f32/RATE as f32,(frames-audio_start) as f32/RATE as f32,e.anim,last).unwrap_or_default();
+            pcm.resize(count,0.);
+            out.audio(&pcm,last)?;
+            audio_start=frames;
+        }
+        crate::video::PROGRESS.store((frames as u64*10000/n as u64) as u32,std::sync::atomic::Ordering::Relaxed);
+        if last {break}
     }
-    let sound = s.loud.then(|| mix(&e.scene, s.from, s.secs, e.anim)).flatten();
-    let has = sound.is_some();
-    let b = out.finish(sound.as_deref())?;
-    let text = format!("Filmed {:.1} seconds{}. The picture shows {} moments from it in order, 3 to a row, one every {:.2} seconds. The film is open in RuForma Studio, where the user can save it as an MP4. Look for popping, sliding feet, stiff timing and bad framing, fix them and film again.", s.secs, if has { " with sound" } else { ", silent" }, few.len(), n.div_ceil(9).max(1) as f32 / RATE as f32);
+    let b=Arc::new(out.finish(None)?);
+    let text = format!("Filmed {:.1} seconds{}. The picture shows {} moments from it in order, 3 to a row, one every {:.2} seconds. The film is open in RuForma Studio, where the user can save it as an MP4. Look for popping, sliding feet, stiff timing and bad framing, fix them and film again.", frames as f32/RATE as f32, if has { " with sound" } else { ", silent" }, few.len(), n.div_ceil(9).max(1) as f32 / RATE as f32);
     Ok(Done { text, image: Some(jpeg_of(&craft::sheet(&few, 3), 1500)?), what: Made::Film(b, Ref { name: "Film".into(), frames: small, every: each as f32 / RATE as f32 }) })
 }
 /// All the sounds of an animation, laid over each other where they play.
 pub fn mix(s: &Scene, from: f32, secs: f32, anim: bool) -> Option<Vec<f32>> {
+    mix_chunk(s,from,secs,anim,true)
+}
+fn mix_chunk(s:&Scene,from:f32,secs:f32,anim:bool,last:bool)->Option<Vec<f32>>{
     let rate = crate::sfx::RATE as f32;
     let n = (secs * rate) as usize * 2;
     let clip = s.clip.length as f32 / crate::anim::FPS;
@@ -460,7 +477,7 @@ pub fn mix(s: &Scene, from: f32, secs: f32, anim: bool) -> Option<Vec<f32>> {
         }
     }
     o.iter_mut().for_each(|v| *v = if v.abs() > 0.7 { v.signum() * (0.7 + 0.28 * ((v.abs() - 0.7) / 0.28).tanh()) } else { *v });
-    let f = (rate as usize / 20 * 2).min(n);
+    let f = if last {(rate as usize / 20 * 2).min(n)} else {0};
     for i in 0..f { o[n - 1 - i] *= i as f32 / f as f32; }
     any.then_some(o)
 }
@@ -793,7 +810,7 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
         }
         "animate" => {
             use crate::anim::*;
-            if let Some(n) = s.length { ed.scene.clip.length = (Some(n).filter(|n| (0.1..=120.0).contains(n)).ok_or("length must be from 0.1 to 120 seconds")? * FPS).round() as u32; }
+            if let Some(n) = s.length { ed.scene.clip.length = (Some(n).filter(|n| (0.1..=14400.0).contains(n)).ok_or("length must be from 0.1 to 14400 seconds")? * FPS).round() as u32; }
             if let Some(v) = s.looped { ed.scene.clip.looped = v; }
             if s.object.is_none() && s.keys.is_empty() { return if s.length.is_some() || s.looped.is_some() { Ok(None) } else { Err("give an object and its keys".into()) }; }
             let id = find(ed, &s.object)?;
@@ -802,7 +819,7 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             let r = ed.scene.get(id).unwrap().quat();
             let mut l: Vec<(f32, Vec3, Key)> = vec![];
             for k in &s.keys {
-                if !(0.0..=120.0).contains(&k.time) { return Err("key times must be from 0 to 120 seconds".into()); }
+                if !(0.0..=14400.0).contains(&k.time) { return Err("key times must be from 0 to 14400 seconds".into()); }
                 let turn = sane(k.turn.unwrap_or_default(), "turn")?;
                 let t = turn / (180.0 / std::f32::consts::PI);
                 let q = glam::Quat::from_euler(glam::EulerRot::ZYX, t.z, t.y, t.x);
@@ -904,7 +921,7 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             joint(ed.scene.get_mut(id).unwrap(), s.joint)?;
             let len = ed.scene.clip.length as f32 / FPS;
             let (a, b) = (s.start.unwrap_or(0.0), s.end.unwrap_or(len));
-            if !(0.0..=120.0).contains(&a) || !(0.0..=120.0).contains(&b) { return Err("start and end must be from 0 to 120 seconds".into()); }
+            if !(0.0..=14400.0).contains(&a) || !(0.0..=14400.0).contains(&b) { return Err("start and end must be from 0 to 14400 seconds".into()); }
             let o = ed.scene.get(id).unwrap();
             let l = craft::motion(&craft::Motion { kind: s.motion.as_deref().ok_or("say which motion")?, axis: s.axis.unwrap_or(Vec3::Z), amount: s.amount.filter(|a| a.is_finite()), times: s.times.unwrap_or(1), offset: s.offset.filter(|o| o.is_finite()).unwrap_or(0.0), from: a, to: b }, o.quat())?;
             ed.scene.clip.length = ed.scene.clip.length.max(l.last().map_or(0, |k| k.f));
@@ -930,7 +947,7 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             let id = find(ed, &s.object)?;
             let a = s.start.unwrap_or(0.0);
             let b = s.end.unwrap_or((ed.scene.clip.length as f32 / crate::anim::FPS).max(a + 0.5));
-            if !(0.0..=120.0).contains(&a) || !(0.0..=120.0).contains(&b) { return Err("start and end must be from 0 to 120 seconds".into()); }
+            if !(0.0..=14400.0).contains(&a) || !(0.0..=14400.0).contains(&b) { return Err("start and end must be from 0 to 14400 seconds".into()); }
             let land = crate::rig::act(&mut ed.scene, id, &crate::rig::Act { kind: s.act.as_deref().ok_or("say which act")?, from: a, to: b, times: s.times, amount: s.amount.filter(|a| a.is_finite()).unwrap_or(1.0), distance: s.distance.filter(|d| (0.0..=1000.0).contains(d)).unwrap_or(0.0), dir: s.direction.map(|d| sane(d, "direction")).transpose()?.unwrap_or(-Vec3::Y) })?;
             if !land.is_empty() { ed.told.push(format!("{} lands its feet at {} seconds. Give those as plays to a footstep sound.", s.object.as_deref().unwrap_or(""), land.iter().take(60).map(|t| t.to_string()).collect::<Vec<_>>().join(", "))); }
             Ok(Some(id))
@@ -957,7 +974,7 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             let id = find(ed, &s.object)?;
             joint(ed.scene.get_mut(id).unwrap(), s.joint)?;
             let (a, b) = (s.start.unwrap_or(0.0), s.end.unwrap_or(ed.scene.clip.length as f32 / FPS));
-            if !(0.0..=120.0).contains(&a) || !(0.0..=120.0).contains(&b) || b - a < 0.1 { return Err("start and end must be from 0 to 120 seconds, with end after start".into()); }
+            if !(0.0..=14400.0).contains(&a) || !(0.0..=14400.0).contains(&b) || b - a < 0.1 { return Err("start and end must be from 0 to 14400 seconds, with end after start".into()); }
             let p = path(&s, (((b - a) * 20.0) as usize).clamp(24, 900))?;
             let l = craft::follow(&p, s.closed.unwrap_or(false), ed.scene.get(id).unwrap(), a, b, s.face.unwrap_or(true), s.coast.unwrap_or(false));
             ed.scene.clip.length = ed.scene.clip.length.max(l.last().map_or(0, |k| k.f));
@@ -1267,6 +1284,7 @@ mod more {
         eprintln!("film: {:?}", t.elapsed());
         keep("film", d.image.as_ref().unwrap());
         let Made::Film(b, r) = d.what else { panic!() };
+        let b=std::fs::read(&b.0).unwrap();
         assert!(d.text.contains("with sound") && r.frames.len() == 30, "{} {}", d.text, r.frames.len());
         if let Ok(k) = std::env::var("REAL_KEEP") { std::fs::write(format!("{k}/made.mp4"), &b).unwrap(); }
         // A film can be brought back as a reference, and the project keeps everything.

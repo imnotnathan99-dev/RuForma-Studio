@@ -188,7 +188,7 @@ public final class MainActivity extends Activity {
                 case "reference": pick(REFERENCE, "*/*", true); break;
                 case "give":
                     giving = v;
-                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(v).getName()), GIVE);
+                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(v.endsWith(".mp4") ? "video/mp4" : "application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(v).getName()), GIVE);
                     break;
                 case "pastePair": pastePairCode(); break;
                 case "pairCode": showPairCode(); break;
@@ -329,7 +329,7 @@ public final class MainActivity extends Activity {
                 if (code == GIVE) {
                     if (give == null || d.getData() == null) return;
                     try (InputStream in = new FileInputStream(give); OutputStream out = getContentResolver().openOutputStream(d.getData(), "wt")) { copy(in, out); }
-                    new File(give).delete();
+                    if (!give.endsWith(".mp4")) new File(give).delete();
                     runOnUiThread(()->{
                         if(isFinishing() || isDestroyed()) return;
                         new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)

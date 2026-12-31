@@ -46,7 +46,7 @@ fn validate(track: &mut [Shot]) -> Result<(), String> {
             || k.eye.distance(k.target) < 0.001
             || !(10.0..=110.).contains(&k.fov)
         {
-            return Err("Check camera coordinates, frame 0–7200 and FOV 10–110".into());
+            return Err("Check camera coordinates, frame 0–864000 and FOV 10–110".into());
         }
         k.name = k.name.chars().take(40).collect();
     }
@@ -102,7 +102,7 @@ fn frame_arg(args: &serde_json::Value) -> Result<u32, String> {
         .as_u64()
         .filter(|f| *f <= anim::MAX as u64)
         .map(|f| f as u32)
-        .ok_or_else(|| "Choose frame 0–7200".into())
+        .ok_or_else(|| "Choose frame 0–864000".into())
 }
 
 pub fn tool(ed: &mut Editor, args: &serde_json::Value) -> Result<String, String> {
@@ -167,15 +167,17 @@ pub fn tool(ed: &mut Editor, args: &serde_json::Value) -> Result<String, String>
     serde_json::to_string(&ed.scene.shots).map_err(|e| e.to_string())
 }
 
-pub fn panel(ctx: &Context, ed: &mut Editor, open: &mut bool) {
+pub fn panel(ctx: &Context, ed: &mut Editor, open: &mut bool, media:&mut crate::media::Media) {
     if !*open || !ed.anim {
         return;
     }
+    let mut export=false;
     let mut play = false;
     Window::new("Scenes").collapsible(false).resizable(false).max_height((ctx.screen_rect().height()-64.).max(100.)).open(open).vscroll(true).show(ctx,|ui|{
         ui.set_width((ctx.screen_rect().width()-52.).min(355.));
         let frame=ed.at.round() as u32;
         ui.label(format!("Camera  /  Frame {frame}  /  60 fps"));
+        if ui.button("Export scene as MP4").clicked(){export=true;}
         let mut cursor=frame;
         if ui.add(Slider::new(&mut cursor,0..=ed.scene.clip.length).text("Scrub")).changed(){
             ed.play=false; ed.seek(cursor as f32);sample(&mut ed.cam,&ed.scene.shots,ed.at);
@@ -221,6 +223,7 @@ pub fn panel(ctx: &Context, ed: &mut Editor, open: &mut bool) {
 
         }
     });
+    if export {ed.play=false;media.scene_movie(ed);*open=false;return;}
     if play {
         match tool(ed, &serde_json::json!({"action":"play"})) {
             Ok(_) => *open = false,

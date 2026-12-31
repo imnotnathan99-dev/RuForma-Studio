@@ -17,6 +17,7 @@ pub enum MenuAct {
     Open,
     Import,
     Recent(String),
+    Changed(String,Option<std::path::PathBuf>),
     Donate,
     Settings,
     Link,
@@ -37,6 +38,7 @@ pub enum Start {
 
 #[derive(Default)]
 pub struct Starters {
+    edit:Option<(String,String,bool,String)>,
     pub plain: bool,
     pub choosing: Option<Start>,
     images: std::collections::HashMap<String, Option<TextureHandle>>,
@@ -45,6 +47,7 @@ pub struct Starters {
 }
 impl Starters {
     pub fn clear(&mut self) {
+        self.edit=None;
         self.choosing = None;
         self.art = None;
         self.images.clear();
@@ -125,6 +128,39 @@ pub fn menu(
 ) -> Option<MenuAct> {
     let r = ui.max_rect();
     let mut out = None;
+    if let Some((path,name,confirm,error))=&mut cards.edit {
+        let mut close=false;
+        egui::Modal::new(Id::new("project actions")).show(ui.ctx(),|ui|{
+            ui.set_width((r.width()-68.).clamp(150.,320.));
+            let old=std::path::Path::new(path);
+            ui.heading("Manage project");
+            ui.label(old.display().to_string());
+            if *confirm {
+                ui.label("Permanently delete this project file?");
+                if ui.button("Delete permanently").clicked(){
+                    match std::fs::remove_file(old){
+                        Ok(())=>{out=Some(MenuAct::Changed(path.clone(),None));close=true;}
+                        Err(e)=>*error=e.to_string(),
+                    }
+                }
+            }else{
+                ui.text_edit_singleline(name);
+                ui.horizontal_wrapped(|ui|{
+                    if ui.button("Rename").clicked(){
+                        match rename_project(old,name){
+                            Ok(p)=>{out=Some(MenuAct::Changed(path.clone(),Some(p)));close=true;}
+                            Err(e)=>*error=e,
+                        }
+                    }
+                    if ui.button("Delete…").clicked(){*confirm=true;}
+                });
+            }
+            if !error.is_empty(){ui.label(error.as_str());}
+            if ui.button("Cancel").clicked(){close=true;}
+        });
+        if close {cards.edit=None;}
+        return out;
+    }
     let vertical = r.width() < r.height() * 0.92;
     let margin = (r.height() * 0.044).clamp(8., 32.);
     let w = if vertical {
@@ -268,12 +304,15 @@ pub fn menu(
                             .to_string_lossy();
                         if ui
                             .add_sized(
-                                [ui.available_width(), 34.],
+                                [(ui.available_width()-52.).max(36.), 38.],
                                 Button::new(name.as_ref()).truncate(),
                             )
                             .clicked()
                         {
                             out = Some(MenuAct::Recent(f.clone()));
+                        }
+                        if ui.add_sized([42.,38.],Button::new("•••")).clicked(){
+                            cards.edit=Some((f.clone(),name.to_string(),false,String::new()));
                         }
                     });
                 }
@@ -437,4 +476,33 @@ pub fn menu(
         }
     }
     out
+}
+
+fn rename_project(old:&std::path::Path,label:&str)->Result<std::path::PathBuf,String>{
+    let name=label.trim().trim_end_matches(".real").trim();
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') || name.len()>120 ||
+       name.chars().any(|c|c.is_control() || r#"/\:*?"<>|"#.contains(c)){
+        return Err("Choose a short name without path characters.".into());
+    }
+    let target=old.with_file_name(format!("{name}.real"));
+    if old==target{return Ok(target)}
+    let reserved=std::fs::File::create_new(&target).map_err(|e|format!("Choose another name. {e}"))?;
+    drop(reserved);
+    if let Err(e)=std::fs::rename(old,&target){let _=std::fs::remove_file(&target);return Err(e.to_string())}
+    Ok(target)
+}
+
+#[test]
+fn studio_project_names(){
+    let dir=std::env::temp_dir().join(format!("ru-projects-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p=dir.join("a.real");
+    std::fs::write(&p,b"A").unwrap();
+    std::fs::write(dir.join("b.real"),b"B").unwrap();
+    assert!(rename_project(&p,"../move").is_err());
+    assert!(rename_project(&p,"b").is_err());
+    let dst=rename_project(&p,"My scene").unwrap();
+    assert_eq!(std::fs::read(dst).unwrap(),b"A");
+    assert_eq!(std::fs::read(dir.join("b.real")).unwrap(),b"B");
+    std::fs::remove_dir_all(dir).unwrap();
 }

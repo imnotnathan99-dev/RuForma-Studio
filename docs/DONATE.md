@@ -6,7 +6,7 @@ Donations go to **IMO Productions**. They are optional and do not unlock editor 
 
 ### Get a QR in the app
 
-1. Open the heart on Home or **More → Donate** on a phone.
+1. Scroll down on Home and tap **Donate**, or open **More → Workspace → Donate** in the editor.
 2. Pick a preset or enter an amount in rupiah. Tap **Generate QRIS** once.
 3. Review the recipient, the donation and the unique code added to the total. Scan with a compatible wallet and confirm only if all three match. On a single phone, use **Open this QR in KiPay** for the same transaction.
 4. Keep RuForma Studio running. You can close the panel and continue editing. A pixel heart appears after confirmation on the device that generated the code.

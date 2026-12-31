@@ -69,8 +69,31 @@ jobs:
           grep -F "package: name='app.ruforma.studio' versionCode='$code' versionName='$version'" standalone-info
           grep -F "launchable-activity: name='app.real.studio.MainActivity'" standalone-info
           for abi in arm64-v8a armeabi-v7a; do unzip -t "$standalone" "lib/$abi/libreal.so"; done
-          notes="New install or already have Real? Choose [RuForma-Studio-Standalone.apk](https://github.com/$GH_REPO/releases/download/$tag/$standalone). Updating RuForma from 1.0.27 or earlier? Use the in-app updater or RuForma-Studio.apk to keep your projects. Both APKs support ARM64 and ARMv7. The two installs have separate local storage."
-          if [[ "$tag" == v1.0.16 ]]; then
-            notes="$notes New in this version: black and red mobile workspace, compact viewport tools, brighter sky, grid-free desert and no FPS counter."
+          fetch() {
+            local id sum
+            id=$(jq -er --arg name "$1" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("artifact unavailable") end' artifacts.json)
+            sum=$(jq -er --arg name "$1" '.artifacts[]|select(.name==$name)|.digest|split(":")[1]' artifacts.json)
+            gh api "$api/actions/artifacts/$id/zip" > "$2"
+            echo "$sum  $2" | sha256sum -c -
+            unzip -tq "$2"
+          }
+          mkdir -p dist
+          cp "$apk" "$standalone" dist/
+          if jq -e '[.artifacts[]|select(.expired==false)|.name]|contains(["RuForma-Windows","RuForma-iOS"])' artifacts.json >/dev/null; then
+            win=RuForma-Studio-Windows-x64.zip
+            fetch RuForma-Windows "dist/$win"
+            unzip -Z1 "dist/$win" | grep -Fx 'RuForma-Studio.exe'
+            fetch RuForma-iOS ios.zip
+            unzip -jo ios.zip RuForma-Studio.ipa -d dist
+            unzip -tq dist/RuForma-Studio.ipa
+            unzip -Z1 dist/RuForma-Studio.ipa | grep -Fx 'Payload/RuForma.app/RuForma'
           fi
-          gh release create "$tag" "$apk" "$standalone" --target "$SOURCE" --title "RuForma Studio $version" --notes "$notes" --latest
+          (cd dist && sha256sum RuForma-* > SHA256SUMS.txt)
+          notes="For a new Android install choose RuForma-Studio-Standalone.apk. Use RuForma-Studio.apk to update the original package. Back up your projects first. The developer IPA requires Apple signing and provisioning."
+          if [[ "$tag" == v1.0.42 ]]; then
+            test -s dist/RuForma-Studio.ipa && test -s dist/RuForma-Studio-Windows-x64.zip || exit 1
+            notes="$notes
+
+          Use GLB for rigged characters and animation. Choose MCP sandbox or Manual when opening a project. More → Studio includes Showcase 360°, scripts and workspace switching. Explorer can store selections as models and folders."
+          fi
+          gh release create "$tag" dist/* --target "$SOURCE" --title "RuForma Studio $version" --notes "$notes" --latest

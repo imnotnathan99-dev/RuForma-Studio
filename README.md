@@ -1,29 +1,37 @@
-<p align="center"><img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio — Build animated models on Android and Windows. Export GLB to keep bones and skin weights."></p>
+<p align="center"><img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio — Build animated models on Android and Windows. Export rigs and animation as FBX or GLB."></p>
 
-<p align="center"><strong>Build animated models on Android and Windows. Export GLB to keep bones and skin weights.</strong></p>
+<p align="center"><strong>Build animated models on Android and Windows. Export rigs and animation as FBX or GLB.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.39 developer IPA · Signing required" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.43 developer IPA · Signing required" width="230"></a>
 </p>
 
-<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
+<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.43">Release notes</a> &nbsp; · &nbsp;
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.44">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
   <a href="#pair-the-editors">Pair the editors</a> &nbsp; · &nbsp;
   <a href="#connect-an-ai">Connect an AI</a> &nbsp; · &nbsp;
   <a href="docs/DONATE.md">Donate</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
+**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Download the 1.0.39 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/SHA256SUMS.txt). Apple signing and provisioning are required. Check [the latest release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest) for newer developer IPAs.
+**iPhone and iPad** · [Download the 1.0.43 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.43/SHA256SUMS-iOS.txt). Apple signing and provisioning are required. Check [the latest release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest) for newer developer IPAs.
+
+## Export a rig as FBX
+
+1. Select the model or one of its joints. Open **Download model → FBX**.
+2. Turn on **Selected objects only** to exclude other models. Meshes sharing the selected skeleton travel together.
+3. Save the file and import it through your target editor’s 3D importer. Check the armature and preview the timeline.
+
+FBX includes the mesh, UVs, material colors, bind pose, bone hierarchy, skin weights and object or joint animation. For embedded textures or bringing the rig back into RuForma, choose **GLB**. Keep the original **.real** project for editing.
 
 ## Export a scene as MP4
 
@@ -39,7 +47,7 @@
 | Task | How to do it |
 | --- | --- |
 | Manage saved projects | Open **•••** beside a recent project to rename it or permanently delete its file after confirmation. |
-| Keep a character rig | Export as **GLB**. RBXM and RBXMX turn custom surfaces into parts and cannot carry a skinned mesh. |
+| Keep a character rig | Export as **FBX** or **GLB**. RBXM and RBXMX turn custom surfaces into parts and cannot carry a skinned mesh. |
 | Rig a model | Select its parts and choose **More → Auto-rig**. Choose Humanoid, Four legs, Rigid parts or Flexible. For mechanical joints, use separate pieces. |
 | Organize a build | Select parts in Explorer, then choose **+ Model** or **+ Folder**. Select a model to select its members. Ungroup keeps the parts. |
 | Write a script | Choose **Script editor** and **Insert starter**. Save the project to keep the source. Python, Rhai and the C++ modeling subset run inside the editor. |
@@ -124,7 +132,7 @@ If a build is still processing, check `get_scene.last_build` before resubmitting
 
 </details>
 
-[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.43/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.43) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
+[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.44/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.44) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
 
 ## Support RuForma Studio
 
@@ -134,4 +142,4 @@ Scroll down to **Donate** on Home or open **More → Workspace → Donate** and 
 
 ## Credits
 
-[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.43/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.43/assets/SOUNDS.md)
+[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.44/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.44/assets/SOUNDS.md)

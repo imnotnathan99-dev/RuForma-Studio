@@ -175,7 +175,7 @@ float fbm(vec2 p){
   );
 
   #if MOBILE
-  for(int i=0;i<4;i++){
+  for(int i=0;i<3;i++){
   #else
   for(int i=0;i<6;i++){
   #endif
@@ -261,9 +261,7 @@ vec3 sky(vec3 rd){
       shape+detail*0.07-0.025
     );
 
-    float lightSample=fbm(
-      p+sun.xz*0.18
-    );
+    float lightSample=mix(n,noise(p+sun.xz*0.18),.44);
 
     float lighting=clamp(
       0.68+(n-lightSample)*3.2,
@@ -298,7 +296,7 @@ vec3 sky(vec3 rd){
 
 
 void main(){
- if(plain){o=vec4(vec3(.72),1.);return;}
+ if(plain){o=vec4(mix(vec3(.83,.85,.89),vec3(.40,.48,.61),smoothstep(-.05,.9,normalize(b-a).z)),1.);return;}
  vec3 d=normalize(b-a);
  vec3 c=sky(vec3(d.x,d.z,-d.y));
  float facing=max(0.,dot(vec3(d.x,d.z,-d.y),sunDirection()));
@@ -451,59 +449,12 @@ vec3 concrete(
   if(abs(normal.x)>0.5)st=p.zy;
   if(abs(normal.z)>0.5)st=p.xy;
 
-  float large=noise(st*0.27);
-  float medium=noise(st*2.8);
-  float fine=noise(st*24.0);
-
-  float nearFade=1.0-smoothstep(
-    12.0,85.0,distance
-  );
-
-  float variation=
-    (large-0.5)*0.085+
-    (medium-0.5)*0.04+
-    (fine-0.5)*0.035*nearFade;
-
-  vec3 col=base+variation;
-
+  vec3 col=base;
   if(isGround){
-    vec2 tile=st/4.0;
-
-    float checker=mod(
-      floor(tile.x)+floor(tile.y),2.0
-    );
-
-    float tileFade=1.0-smoothstep(
-      50.0,180.0,distance
-    );
-
-    col+=(checker-0.5)*0.05*tileFade;
-
-    float studs=gridLine(st,0.02)*(1.0-smoothstep(6.0,36.0,distance));
-    float seam=gridLine(st/4.0,0.02);
-    float major=gridLine(st/16.0,0.008);
-
-    col*=1.0-studs*0.14;
-
-    col=mix(
-      col,col*0.28,
-      seam*0.95
-    );
-
-    col=mix(
-      col,
-      vec3(0.07,0.065,0.055),
-      major*0.85
-    );
-
-    float weather=noise(st*0.07+4.7);
-
-    col*=0.95+weather*0.1;
-  }
-  else{
-    float seam=gridLine(st/4.0,0.002);
-
-    col*=1.0-seam*0.18;
+    float minor=gridLine(st/2.,0.008)*(1.-smoothstep(14.,65.,distance));
+    float major=gridLine(st/8.,0.004)*(1.-smoothstep(42.,155.,distance));
+    col*=1.-max(minor*0.21,major*0.40);
+    col=mix(col,vec3(.46,.50,.56),smoothstep(36.,240.,distance)*.55);
   }
 
   return max(col,vec3(0.035));
@@ -623,12 +574,12 @@ vec3 lighting(
 void main(){
  if(plain){
    vec3 n=vec3(0.,0.,1.);
-   o=vec4(vec3(.39+.13*shade(wp,n))+.18*lamps(wp,n),1.);
+   o=vec4(concrete(vec3(wp.x,wp.z,-wp.y),vec3(0.,1.,0.),vec3(.42+.19*shade(wp,n)),length(eye-wp),true)+.18*lamps(wp,n),1.);
    return;
  }
  vec3 p=vec3(wp.x,wp.z,-wp.y);
  vec3 v=eye-wp;
- vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.285,.31,.355),length(v),true);
+ vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.35,.365,.395),length(v),true);
  vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
  o=vec4(formaFilm(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
 }";
@@ -647,7 +598,7 @@ vec3 env(vec3 p, vec3 d, float r, float s){
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
   vec3 f=ambd;
   if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3);
-    f=vec3(.285,.31,.355)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
+    f=vec3(.35,.365,.395)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
   c=mix(f,c,smoothstep(-.02-r*.6,.02+r*.6,d.z)); c=mix(c,amb(d),r*r);
   float a=max(dot(d,sund),0.); return c+sunc*(s*pow(a,mix(900.,4.,sqrt(r)))*mix(9.,.35,sqrt(r))+pow(a,10.)*.5*g*smoothstep(-.1,.1,d.z)); }
 void main(){

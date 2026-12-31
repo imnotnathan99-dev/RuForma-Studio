@@ -20,6 +20,7 @@ impl App {
             let (r, s) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
             screens::logo(ui.painter(), self.logo.id(), r.expand(2.0), 1.0, 0.0, Color32::WHITE);
             if s.on_hover_text("Main menu").clicked() { *act = Some(C::Menu); }
+            Self::classic_switch(ui);
             if compact {
                 ui.spacing_mut().item_spacing.x=3.;
                 ui.spacing_mut().button_padding=vec2(5.,5.);

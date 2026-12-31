@@ -87,11 +87,11 @@ impl Object {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
-pub enum Language { #[default] Auto, Python, Rhai }
+pub enum Language { #[default] Auto, Python, Rhai, Cpp }
 impl Language {
-    pub fn title(self)->&'static str {match self { Self::Auto=>"Auto",Self::Python=>"Python",Self::Rhai=>"Rhai" }}
+    pub fn title(self)->&'static str {match self { Self::Auto=>"Auto",Self::Python=>"Python",Self::Rhai=>"Rhai",Self::Cpp=>"C++ (modeling)" }}
     pub fn permits(self,tool:&str)->bool {
-        !matches!((self,tool),(Self::Rhai,"python")|(Self::Python,"script"))
+        !matches!((self,tool),(Self::Rhai,"python"|"cpp")|(Self::Python,"script"|"cpp")|(Self::Cpp,"python"))
     }
 }
 

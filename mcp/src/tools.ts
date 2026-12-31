@@ -126,6 +126,7 @@ const step = {
     layers: { type: "array", items: layer, maxItems: 20, description: "For effect: layers to add or change, up to 8 in one effect. They are played together." },
     length: num("For effect: seconds before bursts repeat. For animate: length of the whole animation in seconds, shared by every object, 2 by default."),
     scale: num("For effect: overall scale, 1 by default."),
+    merge: yes("Animate only, 1.0.37+. Keep the other keys and replace matching frames."),
     keys: {
       type: "array",
       maxItems: 1000,
@@ -200,7 +201,7 @@ export const TOOLS = [
   {
     "name": "scenes",
     "title": "Camera scenes",
-    "description": "RuForma Studio 1.0.23+. List, set, play or clear the saved camera sequence. Use list before editing. Set replaces all shots in one undo step. Frame numbers at 60 fps, Z up. Move smoothly to the next shot unless cut is true. After set, use record_video with orbit 0 and no explicit camera to film the sequence.",
+    "description": "Camera keys at 60 fps, Z up. List before editing. Set replaces the sequence. In 1.0.37+ merge replaces only shared frames, move uses frame and to_frame, remove and preview use frame. Easing and straight apply to the incoming move. Cut holds then switches. Film with record_video orbit 0, no explicit camera or chase.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -213,7 +214,11 @@ export const TOOLS = [
             "list",
             "set",
             "play",
-            "clear"
+            "clear",
+            "merge",
+            "move",
+            "remove",
+            "preview"
           ]
         },
         "shots": {
@@ -260,9 +265,33 @@ export const TOOLS = [
               "name": {
                 "type": "string",
                 "maxLength": 40
+              },
+              "ease": {
+                "type": "string",
+                "enum": [
+                  "linear",
+                  "smooth",
+                  "ease_in",
+                  "ease_out",
+                  "smoother"
+                ]
+              },
+              "straight": {
+                "type": "boolean",
+                "description": "Move eye along a line instead of orbiting around the moving target."
               }
             }
           }
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7200
+        },
+        "to_frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7200
         }
       }
     },
@@ -283,7 +312,7 @@ export const TOOLS = [
     name: "python",
     title: "Model with Python",
     description:
-      "The best way to build anything detailed: Blender's Python, run inside RuForma Studio. bpy, bmesh, mathutils and math work as in Blender: meshes, curves, text, materials with Principled BSDF, all usual modifiers and operators, booleans, keyframes. A whole car, house or machine of hundreds of parts fits in one script, and the user watches it grow part by part.\n" +
+      "Use only the embedded Python subset. No pip or full Blender. Start small. In 1.0.37+ bpy, bmesh, math, mathutils, Vector, Matrix and real are ready. Example: real.box('Base', (4,2,1), at=(0,0,0.5), material='#506090'). New helpers real.sphere(name,radius), real.cylinder(name,radius,height), real.cone(name,radius,height), real.torus(name,major_radius,minor_radius), real.mesh(name,vertices,faces) accept at and material. On error inspect last_build and fix the exact line using edit. If busy wait before retrying.\n" +
       "import real adds shaping tools that save most of the typing. They return ordinary Blender objects:\n" +
       "real.mat('#7a1020', metallic, roughness, glow, alpha). Give it, or a hex color, as material below.\n" +
       "real.loft(name, sections, material, mirror=True): a skin over cross sections, each a list of [x, y, z]. With mirror they are only the +X half from bottom middle to top middle. For bodies, hulls, wings, bottles, limbs.\n" +
@@ -343,6 +372,13 @@ export const TOOLS = [
     description: "See the model from several sides in one picture, or from exactly where you like with from and at. The user's own view doesn't move. The best way to check your work.",
     inputSchema: { type: "object", properties: { views: { type: "array", items: { type: "string", enum: VIEWS }, maxItems: 9, description: "Six useful sides by default. Give one for a bigger picture." }, object: nameOf("Fill the picture with this object."), from: vec("Where the camera stands. Give at too."), at: vec("What it looks at."), time: num("Seconds into the animation and effects.") }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "cpp",
+    title: "Model with C++",
+    description: "RuForma 1.0.37+ modeling subset for Auto and C++ projects. No native execution, includes, pointers, libraries, files or network. Example: void build(){ const int N=8; for(int i=0;i<N;++i){ double a=2.0*M_PI*i/N; box(\"Post\",3*cos(a),3*sin(a),1,0.2,0.2,2,\"#4477aa\"); } } Supports box, sphere, cylinder, cone, torus and capsule with (name,x,y,z,width,depth,height,hexColor). Z up. Use mesh(name,{{0,0,0},{1,0,0},{0,1,0}},{{0,1,2}},hexColor), rotate(name,xDeg,yDeg,zDeg) and motion(name,kind,seconds). Use simple typed locals, arithmetic and increasing integer loops up to one variable or integer bound. Call get_scene first. Undo is atomic.",
+    inputSchema: {type:"object",required:["code"],properties:{code:str("Modeling source, max 120 KB."),look:yes("Return a picture.")},additionalProperties:false},
+    annotations: {readOnlyHint:false, destructiveHint:false, openWorldHint:false},
   },
   {
     name: "script",
@@ -434,13 +470,13 @@ export const INSTRUCTIONS =
   "RuForma Studio is a 3D modeling app running on the user's computer. Z is up, the front faces -Y, and right is +X. The floor is at z = 0, and positions are object centers, so a 2-unit cube resting on the floor sits at z = 1. " +
   "Call get_scene before changing an existing scene.\n\n" +
   "Build like a skilled 3D modeler. Do not assemble things out of stacked primitives such as cubes, spheres and cylinders. That looks crude, and users have asked for real modeling. Instead:\n" +
-  "0. For anything detailed, read how_to for it, get its proportions, and write it in python in one or two long scripts. Build it the way the real one is built, from the inside out: what carries it, what moves it, what people sit on or use, then the skin, then everything fixed to the skin. Aim for 150 to 400 parts on a vehicle or machine: panels with gaps, stepped frames, lamps with lenses inside, vents with blades, bolts, handles, hoses, labels. Never stop at the outer shape.\n" +
+  "0. Read get_scene first. Respect project_language. Use cpp for the C++ modeling subset, python for Python, script for Rhai or build for any project. Prefer small batches, inspect results, and poll last_build on slow devices.\n" +
   "1. Plan the silhouette, real proportions and separate parts first. Compare with proportions as soon as the body stands and fix that before adding detail.\n" +
   "2. With build steps, make each part a real mesh: sculpt for anything alive or natural, loft for bodies that change shape along their length, outline for anything with a drawn shape, lathe for anything round, sweep and pipe for what follows a path, and mesh for custom forms. \n" +
   "3. Shape it with faces: extrude, then scale the new end (far_only) to taper, and repeat to grow necks, legs, roofs and blades. Inset then extrude inward for windows, panels and sockets.\n" +
   "4. Cut openings with boolean, and round hard edges with a small Bevel modifier. Use Subsurf for organic forms, Mirror for symmetry, Array for repeats and Solidify for thin shells.\n" +
   "5. Add the small details that sell it: trims, seams, frames, bolts and thickness on edges, and use texture for brick, wood, stone, metal, fabric and ground instead of flat color.\n" +
-  "6. Every python, build and script answers with a picture and a list of mistakes. Fix what looks wrong: gaps, wrong scale, flat or blocky areas, missing detail. Do at least two rounds.\n" +
+  "6. Every python, cpp, build and script answers with a picture and a list of mistakes. Fix what looks wrong: gaps, wrong scale, flat or blocky areas, missing detail. Do at least two rounds.\n" +
   "Work fast by planning first and then sending a lot at once: the whole model in one large script, then one or two large rounds of detail sent as edits to it. Don't build part by part with a look after each. Fewer calls, more in each, and never less detail.\n" +
   "For animals, people and creatures, make the whole body as one sculpt of 25 to 80 shapes: ribcage, belly, hips, neck, skull, muzzle, jaw, cheeks, brow, ears with a Cut inside, and for each leg the thigh or shoulder, lower leg, foot and toes, bent where the real animal bends. Study real anatomy and proportions, turn the head and stagger the legs so it isn't stiff, color it with shape colors and Paint, and give it fur if it has any. Make eyes as separate glossy balls set into sockets with a pupil and a small highlight, and add claws, nose, whiskers and teeth. Then rig it and use act, so it walks on real legs.\n" +
   "If the user or the scene has a reference, call see_reference first and compare your pictures with it.\n" +

@@ -23,7 +23,7 @@ struct Step {
     modifier: Option<String>, settings: Option<serde_json::Map<String, Value>>,
     with: Option<String>, how: Option<String>,
     preset: Option<String>, layers: Vec<serde_json::Map<String, Value>>, length: Option<f32>, scale: Option<f32>,
-    keys: Vec<KeyIn>, looped: Option<bool>, to: Option<String>, joint: Option<Vec3>,
+    merge:bool, keys: Vec<KeyIn>, looped: Option<bool>, to: Option<String>, joint: Option<Vec3>,
     light: Option<crate::light::Bulb>, brightness: Option<f32>, range: Option<f32>, angle: Option<f32>,
     time_of_day: Option<f32>, sun: Option<f32>, shadows: Option<bool>, baseplate: Option<bool>,
     shapes: Vec<Blob>, blend: Option<f32>, detail: Option<u32>, bumps: Option<f32>, bump_size: Option<f32>, seed: Option<u32>,
@@ -52,7 +52,7 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
 pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
     // Keep recursive scripting and geometry off Android's small GL thread stack.
     // Only CPU-side Editor state is borrowed. The caller waits before drawing again.
-    if (cfg!(target_os="android") || cfg!(test)) && matches!(tool,"script"|"build"|"look_around"|"check_model"|"blueprint") {
+    if (cfg!(target_os="android") || cfg!(test)) && matches!(tool,"script"|"cpp"|"build"|"look_around"|"check_model"|"blueprint") {
         return std::thread::scope(|scope| {
             std::thread::Builder::new().name("model-worker".into()).stack_size(16 << 20)
                 .spawn_scoped(scope, || dispatch(ed,tool,args,route))
@@ -61,6 +61,27 @@ pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<cr
         });
     }
     dispatch(ed,tool,args,route)
+}
+
+fn source(args:&Value)->R<&str>{
+    let s=["code","source","script"].into_iter().find_map(|k|args[k].as_str()).ok_or("Supply source in code")?;
+    let text=s.trim();
+    let text=if text.starts_with("```") {
+        text.split_once('\n').and_then(|(_,body)|body.strip_suffix("```")).ok_or("Incomplete code block")?
+    }else{s};
+    if text.trim().is_empty(){return Err("Empty code".into())}
+    Ok(text)
+}
+pub(crate) fn python_source(ed:&Editor,args:&Value)->R<String>{
+    if let Some(l)=args["edit"].as_array().filter(|l|!l.is_empty()){
+                let (mut code, _) = ed.script.clone();
+                if code.is_empty() { return Err("There is no script to change yet. Send all of it as code.".into()); }
+                for (i, e) in l.iter().enumerate() {
+                    let (a, b) = (e["find"].as_str().unwrap_or(""), e["replace"].as_str().ok_or("every edit needs find and replace")?);
+                    match if a.is_empty() { 0 } else { code.matches(a).count() } { 1 => code = code.replacen(a, b, 1), n => return Err(format!("Edit {}: \"{}\" is in the last script {n} times. It has to be there exactly once. Nothing was changed.", i + 1, a.chars().take(60).collect::<String>())) }
+                }
+        Ok(code)
+    }else{Ok(source(args)?.to_owned())}
 }
 
 fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
@@ -85,9 +106,12 @@ fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::ca
             let t = perform(ed, l, "Step")?;
             glance(ed, args, t)
         }
-        "script" => {
+        "script" | "cpp" => {
             let scene: Value = serde_json::from_str(&describe(ed)).unwrap_or_default();
-            let (l, said) = craft::script(args["code"].as_str().ok_or("script needs code")?, &scene)?;
+            let code=source(args)?;
+            let cpp=tool=="cpp" || ed.scene.language==Language::Cpp || code.trim_start().starts_with("void build") || code.trim_start().starts_with("// cpp");
+            if cpp && !ed.scene.language.permits("cpp"){return Err("Switch to Auto or C++".into())}
+            let (l, said) = if cpp {crate::cpp::run(code,&scene)?}else{craft::script(code,&scene)?};
             let said = if said.is_empty() { said } else { format!("\nPrinted:\n{said}") };
             if l.is_empty() { return Ok(Out::Text(format!("The script ran without making any steps.{said}"))); }
             let t = perform(ed, &l, "Script step")? + said.as_str();
@@ -95,16 +119,9 @@ fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::ca
         }
         "python" => {
             // Either a whole script, or changes to the last one. Then what that made is replaced.
-            let (code, scene, again) = if let Some(l) = args["edit"].as_array().filter(|l| !l.is_empty()) {
-                let (mut code, over) = ed.script.clone();
-                if code.is_empty() { return Err("There is no script to change yet. Send all of it as code.".into()); }
-                for (i, e) in l.iter().enumerate() {
-                    let (a, b) = (e["find"].as_str().unwrap_or(""), e["replace"].as_str().ok_or("every edit needs find and replace")?);
-                    match if a.is_empty() { 0 } else { code.matches(a).count() } { 1 => code = code.replacen(a, b, 1), n => return Err(format!("Edit {}: \"{}\" is in the last script {n} times. It has to be there exactly once. Nothing was changed.", i + 1, a.chars().take(60).collect::<String>())) }
-                }
-                let s = if over { ed.before_script().ok_or("The scene was changed after the last script, so it can't be run again in place. Send a new script that changes what is there.")? } else { ed.scene.resting() };
-                (code, s, over)
-            } else { (args["code"].as_str().ok_or("python needs code, or edit to change the last script")?.to_string(), ed.scene.resting(), false) };
+            let code=python_source(ed,args)?;
+            let again=ed.script.1 && args["edit"].as_array().is_some_and(|l|!l.is_empty());
+            let scene=if again {ed.before_script().ok_or("Scene changed. Send a fresh script.")?}else{ed.scene.resting()};
             ed.script = (code.clone(), again);
             if again { let had: Vec<u64> = scene.objects.iter().map(|o| o.id).collect(); ed.live.cover(ed.scene.objects.iter().map(|o| o.id).filter(|i| !had.contains(i))); }
             let rx = crate::py::run(code, scene);
@@ -350,7 +367,7 @@ fn record(ed: &mut Editor, a: &Value) -> R<Out> {
     let f = |k: &str, d: f32, lo: f32, hi: f32| -> R<f32> { match a.get(k).filter(|v| !v.is_null()) { Some(v) => v.as_f64().map(|v| v as f32).filter(|v| (lo..=hi).contains(v)).ok_or_else(|| format!("{k} must be from {lo} to {hi}")), None => Ok(d) } };
     let clip = ed.scene.clip.length as f32 / crate::anim::FPS;
     let from = f("start", 0.0, 0.0, 120.0)?;
-    let secs = f("length", if ed.scene.animated() { clip.min(30.0) } else { 6.0 }, 0.3, 30.0)?;
+    let secs = f("length", if ed.scene.animated() { clip.clamp(0.3,30.0) } else { 6.0 }, 0.3, 30.0)?;
     let orbit = f("orbit", if ed.scene.animated() || a.get("from").is_some() { 0.0 } else { 360.0 }, -1080.0, 1080.0)?;
     let size = match a["shape"].as_str().unwrap_or("wide") { "wide" => (960, 540), "tall" => (540, 960), "square" => (720, 720), x => return Err(format!("shape can't be \"{x}\"")) };
     let mut e = craft::double(ed, Some(from));
@@ -387,7 +404,8 @@ pub fn film(mut e: Editor, s: Shoot) -> R<Done> {
             craft::aim(&mut e, at + from, at); }
         if s.orbit != 0.0 { let d = e.cam.dist; let at = e.cam.target; e.cam = turn; let (y, p) = (turn.yaw + (s.orbit * i as f32 / n as f32).to_radians(), turn.pitch); e.cam.view(y, p); craft::settle(&mut e); e.cam.dist = d; e.cam.target = at; }
         if s.cam.is_none() && s.orbit==0.0 && s.chase.is_none() {
-            crate::scenes::sample(&mut e.cam,&e.scene.shots,(s.from+t)*crate::anim::FPS);
+            let f=(s.from+t)*crate::anim::FPS;
+            crate::scenes::sample(&mut e.cam,&e.scene.shots,if e.scene.clip.looped && clip>0. {f%clip}else{f});
         }
         let still = e.cam;
         e.cam.target += gone;
@@ -784,7 +802,16 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             // Turns take the shortest way round, so a bigger one needs a stop in between.
             if let Some(w) = l.windows(2).find(|w| (w[1].1 - w[0].1).abs().max_element() >= 180.0) { return Err(format!("the turn between {} and {} seconds is 180 degrees or more. Add a key in between, such as every 90 degrees", w[0].0, w[1].0)); }
             if let Some(k) = l.last() { ed.scene.clip.length = ed.scene.clip.length.max(k.2.f); }
-            ed.scene.get_mut(id).unwrap().keys = l.into_iter().map(|k| k.2).collect();
+            let mut keys:Vec<_>=l.into_iter().map(|k|k.2).collect();
+            if s.merge {
+                let old=&ed.scene.get(id).unwrap().keys;
+                let mut all=old.iter().filter(|k|keys.binary_search_by_key(&k.f,|x|x.f).is_err()).cloned().collect::<Vec<_>>();
+                all.append(&mut keys);
+                if all.len()>1000{return Err("Merged track exceeds 1000 keyframes".into())}
+                all.sort_by_key(|x|x.f);
+                keys=all;
+            }
+            ed.scene.get_mut(id).unwrap().keys=keys;
             Ok(Some(id))
         }
         "sculpt" => {
@@ -1039,7 +1066,7 @@ fn describe(ed: &Editor) -> String {
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "project_language":scene.language.title(), "tool_guidance":"Python uses python (bpy, real, mathutils subset). Rhai uses script. Auto accepts both. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "project_language":scene.language.title(), "tool_guidance":"Python uses python (bpy, real, mathutils subset). Rhai uses script. C++ uses cpp or script with void build(){ box(\"Base\",0,0,1,2,2,2,\"#8899aa\"); } and typed loops. Auto accepts all. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

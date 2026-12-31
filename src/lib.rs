@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
 mod keyframes; mod imo; mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
-mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
+mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod compact; mod cpp; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
 
@@ -518,13 +518,15 @@ impl App {
         let full=self.fullscreen;
         self.view.no_stick = phone && if side { typing } else { self.sheet.is_some() };
         self.view.touch = MOBILE || phone || ctx.input(|i| i.any_touches());
-        // A phone on its side gets the computer's layout; upright keeps its bottom bars.
-        if !full && !(side && typing) { self.ribbon(ctx, &mut act); }
-        let dock_layout=use_docks(phone,side,ctx.screen_rect().width());
+        let classic=compact::classic(ctx);
+        let dock_layout=if classic{use_docks(phone,side,ctx.screen_rect().width())}else{ctx.screen_rect().width()>=680. && ctx.screen_rect().height()>=312.};
         if !full {
+            if !(side && typing){
+                if classic {self.ribbon(ctx,&mut act)}else{self.compact_header(ctx,dock_layout,&mut act)}
+            }
             if dock_layout { self.sheet=None; }
-            if phone && !dock_layout {self.phone_bars(ctx,&mut act);}
-            else if !phone {self.status(ctx);}
+            if classic && phone && !dock_layout {self.phone_bars(ctx,&mut act);}
+            else if !phone && ctx.screen_rect().width()>=820. {self.status(ctx);}
             if !dock_layout {self.compact_sheet(ctx,&mut act);}
         }
         let was_playing=self.ed.anim&&self.ed.play;
@@ -534,7 +536,8 @@ impl App {
         if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
-        let docks = !full && self.side && dock_layout;
+        if !classic && !full && !typing {self.compact_sides(ctx,dock_layout,&mut act);}
+        let docks = classic && !full && self.side && dock_layout;
         if docks && self.panels.explorer_hidden {
             SidePanel::right("restore explorer").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
                 if icon(ui,ph::FOLDER_OPEN,false,34.,"Restore Explorer").clicked(){self.panels.explorer_hidden=false;}
@@ -550,7 +553,7 @@ impl App {
         } else if docks {
         SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show(ctx, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
         }
-        if !full && wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
+        if classic && !full && wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
             SidePanel::left("viewport tools").exact_width(48.0).resizable(false)
                 .frame(edge(Margin::symmetric(4,6))).show(ctx, |ui| {
                     if let Some(c)=self.view.rail(ui,&mut self.ed,false,true){act=Some(c);}
@@ -1000,8 +1003,9 @@ impl App {
                 if !job.id.is_empty(){self.reply(&job.id,true,t,i);}
             }
             Err(e)=>{
-                self.last_build=format!("Failed. {}",e.chars().take(500).collect::<String>());
-                self.ed.err("Build stopped. Open AI for details.");
+                self.last_build=format!("Failed. {}",e.chars().take(1800).collect::<String>());
+                let reason=e.lines().rev().find(|s|!s.trim().is_empty()).unwrap_or(&e);
+                self.ed.err(format!("{} failed • {}",if job.python {"Python"}else{"Build"},reason.chars().take(148).collect::<String>()));
                 if !job.id.is_empty(){self.reply(&job.id,false,e,None);}
             }
         }
@@ -1048,11 +1052,11 @@ impl App {
                 self.media.reference(ctx, Some(q.id), name, move || if b.is_empty() { use base64::Engine; let d = d.unwrap_or_default(); base64::engine::general_purpose::STANDARD.decode(d.rsplit(',').next().unwrap_or("").trim()).map_err(|_| "data must be the file in base64".into()) } else { Ok(b) });
                 continue;
             }
-            if MOBILE && matches!(q.tool.as_str(), "build" | "script" | "python" | "record_video") && self.media.filming() {
+            if MOBILE && matches!(q.tool.as_str(), "build" | "script" | "cpp" | "python" | "record_video") && self.media.filming() {
                 self.reply(&q.id, false, "Another model or video is still processing. Wait for it to finish before editing.".into(), None);
                 continue;
             }
-            if (self.set.voxel || MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"python") {
+            if (self.set.voxel || MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"cpp"|"python") {
                 if self.ed.modal.is_some() || self.ed.ride.is_some() || self.ed.stroke.is_some() {
                     self.reply(&q.id,false,"Finish the active edit first.".into(),None);
                     continue;
@@ -1062,6 +1066,10 @@ impl App {
                 let replace=python && self.ed.script.1 && q.args["edit"].as_array().is_some_and(|a|!a.is_empty());
                 let voxel=self.set.voxel;
                 let copy=self.ed.build_copy(python);
+                // Retain the candidate for MCP edits even when the worker discards its scene.
+                if python {
+                    if let Ok(code)=agent::python_source(&self.ed,&q.args){self.ed.script=(code,replace);}
+                }
                 let (tx,rx)=channel();
                 let (id,tool,args)=(q.id,q.tool,q.args);
                 self.view.guests.visit(&q.from,now,vec![]);
@@ -1085,8 +1093,8 @@ impl App {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
                     if !(q.tool=="scenes" && q.args["action"]!="set" && q.args["action"]!="clear") && !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.ai_checkpoint(); }
-                    if self.watching() && (q.tool == "build" || q.tool == "script") { self.ed.reveal(&had); }
-                    if q.tool == "build" || q.tool == "script" || q.tool == "python" { self.ed.say("AI changed the scene"); }
+                    if self.watching() && (q.tool == "build" || matches!(q.tool.as_str(),"script"|"cpp")) { self.ed.reveal(&had); }
+                    if q.tool == "build" || matches!(q.tool.as_str(),"script"|"cpp") || q.tool == "python" { self.ed.say("AI changed the scene"); }
                     self.reply(&q.id, true, s, i);
                 }
                 Ok(agent::Out::Shot) if self.shot.is_none() => self.shot = Some(Shot { id: q.id, at: now + 0.7, asked: false }),
@@ -1180,7 +1188,7 @@ impl App {
             if self.stage==Stage::Editor {
                 ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
                 ui.horizontal_wrapped(|ui|{
-                    for lang in [scene::Language::Auto,scene::Language::Python,scene::Language::Rhai]{
+                    for lang in [scene::Language::Auto,scene::Language::Python,scene::Language::Rhai,scene::Language::Cpp]{
                         if ui.selectable_label(lang==self.ed.scene.language,lang.title()).clicked() && self.ed.scene.language!=lang{
                             self.ed.push("Change language");
                             self.ed.scene.language=lang;

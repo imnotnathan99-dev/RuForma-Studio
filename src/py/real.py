@@ -164,7 +164,42 @@ def cut(object, shape, axis='Z', span=None, at=(0, 0, 0), material=None, how='DI
     b = c._evaluated_bm(); b.transform(object.matrix_world.inverted_safe() @ c.matrix_world)
     for f in b.faces: f.material_index = ix[min(f.material_index, len(ix) - 1)]
     object.data._cuts.append({'how': {'DIFFERENCE': 'Difference', 'UNION': 'Union', 'INTERSECT': 'Intersect'}[how], 'mesh': b._flat()}); bpy.data.objects.remove(c, do_unlink=True); return object
-def box(name, size, at=(0, 0, 0), material=None, bevel=0.005, turn=(0, 0, 0)):
+def _place(at, material, kw):
+    at = kw.pop('location', kw.pop('position', at))
+    material = kw.pop('color', material)
+    if kw: raise TypeError("Unexpected shape options " + ', '.join(kw))
+    return at, material
+
+def mesh(name, vertices, faces, material=None, at=(0,0,0), **kw):
+    at, material = _place(at,material,kw)
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(vertices, [], faces)
+    o = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(o)
+    data.materials.append(mat(material))
+    o.location = at
+    return o
+
+def _solid(name, at, material, kw, make, **params):
+    at, material = _place(at,material,kw)
+    make(location=at, **params)
+    o = bpy.context.active_object
+    o.name = name
+    o.data.materials.append(mat(material))
+    return o
+
+def sphere(name='Sphere', radius=1, at=(0,0,0), material=None, segments=24, rings=12, **kw):
+    return _solid(name,at,material,kw,bpy.ops.mesh.primitive_uv_sphere_add,radius=radius,segments=segments,ring_count=rings)
+def cylinder(name='Cylinder', radius=1, height=2, at=(0,0,0), material=None, segments=24, **kw):
+    return _solid(name,at,material,kw,bpy.ops.mesh.primitive_cylinder_add,radius=radius,depth=kw.pop('depth',height),vertices=segments)
+def cone(name='Cone', radius=1, height=2, at=(0,0,0), material=None, segments=24, **kw):
+    return _solid(name,at,material,kw,bpy.ops.mesh.primitive_cone_add,radius1=radius,depth=kw.pop('depth',height),vertices=segments)
+def torus(name='Torus', major_radius=1, minor_radius=.25, at=(0,0,0), material=None, **kw):
+    return _solid(name,at,material,kw,bpy.ops.mesh.primitive_torus_add,major_radius=major_radius,minor_radius=minor_radius)
+def cube(name='Cube', size=1, **kw): return box(name,size,**kw)
+def box(name='Box', size=1, at=(0, 0, 0), material=None, bevel=0.005, turn=(0, 0, 0), **kw):
+    at, material = _place(at,material,kw)
+    if isinstance(size,(float,int)): size = (size,)*3
     """A block, for the few things that really are one."""
     bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Diagonal((*size, 1))); o = _new(name, bm, material, bevel, 35); o.location = at; o.rotation_euler = [math.radians(a) for a in turn]; return o
 def blob(name, size, at=(0, 0, 0), material=None, power=3.0, steps=32):

@@ -14,7 +14,7 @@ pub const GREEN: Color32 = Color32::from_rgb(92, 220, 122);
 pub const YELLOW: Color32 = Color32::from_rgb(255, 200, 61);
 pub const RED: Color32 = Color32::from_gray(218);
 /// Behind whatever is picked.
-pub const PICK: Color32 = Color32::from_gray(76);
+pub const PICK: Color32 = Color32::from_rgb(19,64,132);
 
 pub fn glyph(p: &Painter, c: Pos2, g: &str, size: f32, col: Color32) { p.text(c, Align2::CENTER_CENTER, g, font(size), col); }
 
@@ -64,8 +64,8 @@ pub fn install(ctx: &Context) {
     v.panel_fill = PANEL;
     v.window_fill = BG;
     v.window_stroke = Stroke::new(1.0, LINE);
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
+    v.window_corner_radius = CornerRadius::same(7);
+    v.menu_corner_radius = CornerRadius::same(7);
     v.window_shadow = Shadow { offset: [4, 5], blur: 0, spread: 0, color: Color32::from_black_alpha(190) };
     v.popup_shadow = v.window_shadow;
     v.extreme_bg_color = BG;
@@ -77,7 +77,7 @@ pub fn install(ctx: &Context) {
     v.striped = false;
     v.handle_shape = style::HandleShape::Circle;
     v.window_highlight_topmost = false;
-    let r = CornerRadius::ZERO;
+    let r = CornerRadius::same(7);
     for (w, bg, fg) in [(&mut v.widgets.inactive, RAISED, TEXT), (&mut v.widgets.hovered, HOVER, Color32::WHITE), (&mut v.widgets.active, PICK, Color32::WHITE), (&mut v.widgets.open, HOVER, Color32::WHITE), (&mut v.widgets.noninteractive, PANEL, TEXT)] {
         w.bg_fill = bg; w.weak_bg_fill = bg; w.corner_radius = r; w.expansion = 0.0;
         w.bg_stroke = Stroke::new(1.0, LINE);
@@ -172,19 +172,10 @@ pub fn btn(ui: &mut Ui, s: impl AsRef<str>) -> Response { push(ui, s.as_ref(), f
 /// Highlight for a list row.
 pub fn hilite(p: &Painter, r: Rect, k: f32) { if k > 0.0 { p.rect_filled(r, 5.0, fade(PICK, k)); } }
 
-/// Square, two-level bevel. Pressing reverses the light and shadow.
-pub fn block(p: &Painter, r: Rect, fill: Color32, down: bool) {
-    if r.width()<5. || r.height()<5. { return; }
-    p.rect_filled(r,0.,Color32::BLACK);
-    let b=r.shrink(1.);
-    p.rect_filled(b,0.,fill);
-    let hi=Color32::from_white_alpha(if down {30} else {46});
-    let lo=Color32::from_black_alpha(140);
-    let (top,bottom)=if down {(lo,hi)}else{(hi,lo)};
-    for (a,z,c) in [(b.min,b.right_top()+vec2(0.,2.),top),(b.min,b.left_bottom()+vec2(2.,0.),top),
-        (b.left_bottom()-vec2(0.,3.),b.max,bottom),(b.right_top()-vec2(2.,0.),b.max,bottom)] {
-        p.rect_filled(Rect::from_min_max(a,z),0.,c);
-    }
+pub fn block(p:&Painter,r:Rect,fill:Color32,down:bool){
+    if r.width()<5. || r.height()<5. {return}
+    p.rect_filled(r,6.,fill);
+    p.rect_stroke(r,6.,Stroke::new(1.,if down {Color32::from_rgb(46,135,255)}else{Color32::from_white_alpha(24)}),StrokeKind::Inside);
 }
 pub fn glass(p:&Painter,r:Rect){
     p.rect_stroke(r,0.,Stroke::new(2.,HOT),StrokeKind::Inside);

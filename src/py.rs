@@ -330,18 +330,22 @@ pub fn hull(p: &[Vec3]) -> Option<Vec<[usize; 3]>> {
 type Ask = (String, Scene, mpsc::Sender<R<Made>>);
 /// Runs a script on a thread of its own and answers when it is done.
 pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
-    static DOOR: OnceLock<Mutex<mpsc::Sender<Ask>>> = OnceLock::new();
+    static DOOR: OnceLock<Mutex<Option<mpsc::Sender<Ask>>>> = OnceLock::new();
     let (tx, rx) = mpsc::channel();
-    let door = DOOR.get_or_init(|| {
+    let mut slot=DOOR.get_or_init(||Mutex::new(None)).lock().unwrap_or_else(|e|e.into_inner());
+    if slot.is_none(){
         let (a, b) = mpsc::channel::<Ask>();
-        std::thread::Builder::new().name("python-client".into()).stack_size(if cfg!(target_os="android"){12 << 20}else{96 << 20}).spawn(move || for (code, scene, tx) in b {
+        if let Err(e)=std::thread::Builder::new().name("python-client".into()).stack_size(if cfg!(target_os="android"){12 << 20}else{96 << 20}).spawn(move || for (code, scene, tx) in b {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&code, scene))).unwrap_or_else(|_| Err("The script broke something inside RuForma Studio. Nothing was changed. Try doing it another way.".into()));
             DESK.take(); // Release retained geometry even after an interpreter panic.
             let _ = tx.send(r);
-        }).expect("no thread for Python");
-        Mutex::new(a)
-    });
-    let _ = door.lock().unwrap_or_else(|e| e.into_inner()).send((code, scene, tx));
+        }){let _=tx.send(Err(format!("Cannot start Python worker: {e}")));return rx}
+        *slot=Some(a);
+    }
+    if let Err(e)=slot.as_ref().unwrap().send((code,scene,tx)){
+        *slot=None;
+        let _=e.0.2.send(Err("Python worker closed. Retry to restart.".into()));
+    }
     rx
 }
 // Only plain values and generated meshes cross the process boundary. Object
@@ -372,7 +376,12 @@ fn work(code:&str, scene:Scene)->R<Made>{
 #[cfg(any(target_os="android",test))]
 fn exchange(dir:&std::path::Path)->R<()>{
     use std::{fs::File,io::BufReader};
-    let (code,scene):(String,Scene)=serde_json::from_reader(BufReader::new(File::open(dir.join("in")).map_err(|e|e.to_string())?)).map_err(|e|e.to_string())?;
+    let _=std::fs::write(dir.join("phase"),"loading project");
+    let input=File::open(dir.join("in")).map_err(|e|e.to_string()).and_then(|f|serde_json::from_reader::<_,(String,Scene)>(BufReader::new(f)).map_err(|e|e.to_string()));
+    let (code,scene)=match input {
+        Ok(data)=>data,
+        Err(e)=>return write_output(dir,&Err(format!("Python could not read the project: {e}"))),
+    };
     let _=std::fs::remove_file(dir.join("out"));
     let phase=|s:&str|{let _=std::fs::write(dir.join("phase"),s);};
     let response=interpret_inner(&code,scene,&phase,|r|write_output(dir,r));
@@ -403,9 +412,19 @@ pub fn worker(folder:String)->bool{
             let _=std::fs::write(&marker,format!("{file} line {}",loc.line()));
         }
     }));
-    let result=std::thread::Builder::new().name("python".into()).stack_size(96<<20)
-        .spawn(move|| exchange(&dir))
-        .ok().and_then(|h|h.join().ok()).is_some_and(|r|r.is_ok());
+    let _=std::fs::write(dir.join("phase"),"starting interpreter");
+    let result=std::thread::scope(|scope|{
+        // A 32-bit device may have limited address space even with enough free RAM.
+        for mb in [96,64,48] {
+            match std::thread::Builder::new().name("python".into()).stack_size(mb<<20)
+                .spawn_scoped(scope,||exchange(&dir)){
+                Ok(h)=>return h.join().is_ok_and(|r|r.is_ok()),
+                Err(e) if mb==48=>return write_output(&dir,&Err(format!("Cannot reserve a Python worker stack: {e}"))).is_ok(),
+                Err(_)=>continue,
+            }
+        }
+        false
+    });
     std::panic::set_hook(previous);
     result
 }
@@ -414,7 +433,7 @@ pub fn worker(folder:String)->bool{
 fn remote(code:&str,scene:&Scene)->R<Output>{
     use std::{fs,io::{BufReader,BufWriter,Write}};
     let dir=crate::files::dir(2).join(format!("python-{}",crate::link::new_key()));
-    fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e|format!("Python scratch folder: {e}"))?;
     let r=(|| -> R<Output> {
         let mut f=BufWriter::new(fs::File::create(dir.join("in")).map_err(|e|e.to_string())?);
         serde_json::to_writer(&mut f,&(code,scene)).map_err(|e|e.to_string())?;
@@ -468,6 +487,7 @@ fn interpret_inner(code:&str,scene:Scene,phase:&dyn Fn(&str),commit:impl FnOnce(
         let own = vm.new_scope_with_builtins();
         let _ = own.globals.set_item("__name__", vm.ctx.new_str("__main__").into(), vm);
         let _ = own.globals.set_item("bpy", base.globals.get_item("bpy", vm).map_err(|e| wrong(vm, e, ""))?, vm);
+        run("import bpy, bmesh, math, real, mathutils\nfrom mathutils import Vector, Matrix", "<model helpers>", &own).map_err(|e|wrong(vm,e,""))?;
         phase("script execution");
         run(code, "<script>", &own).map_err(|e| wrong(vm, e, code))?;
         phase("model conversion");
@@ -565,6 +585,12 @@ mod t {
     fn go(e: &mut Editor, code: &str) -> R<String> {
         let m = run(code.into(), e.scene.resting()).recv().unwrap()?;
         agent::python_now(e, &m, &json!({ "look": false })).map(|d| d.text)
+    }
+    #[test]
+    fn studio_python_helpers(){
+        let mut e=Editor::new(Scene::default());
+        go(&mut e,"real.cube(size=2, position=(0,0,1), color='#abcdef')\nreal.sphere(location=Vector((0,0,4)))\nreal.cylinder(height=3)\nreal.mesh('Fin',[(0,0,0),(0,1,0),(1,0,0)],[(0,1,2)])").unwrap();
+        assert_eq!(e.scene.objects.len(),4);
     }
     #[test]
     fn studio_worker_roundtrip(){

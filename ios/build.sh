@@ -9,7 +9,7 @@ arch=arm64
 if [ "${1:-}" = sim ] && [ "$(uname -m)" = x86_64 ]; then arch=x86_64 t=x86_64-apple-ios sdk=iphonesimulator min=-mios-simulator-version-min=14.0 app=target/sim/RuForma.app
 elif [ "${1:-}" = sim ]; then t=aarch64-apple-ios-sim sdk=iphonesimulator min=-mios-simulator-version-min=14.0 app=target/sim/RuForma.app
 else t=aarch64-apple-ios sdk=iphoneos min=-miphoneos-version-min=14.0 app=target/Payload/RuForma.app; fi
-cargo rustc --release --lib --crate-type staticlib --target $t
+cargo rustc --locked --release --lib --crate-type staticlib --target $t
 rm -rf "$app"; mkdir -p "$app"
 xcrun --sdk $sdk clang -arch $arch $min -fobjc-arc -fmodules -O2 -Wno-deprecated-declarations ios/main.m "target/$t/release/libreal.a" -o "$app/RuForma" \
   -framework UIKit -framework GLKit -framework OpenGLES -framework QuartzCore -framework AVFoundation -framework AudioToolbox -framework CoreAudio \

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="152" viewBox="0 0 540 152">
+<title>iPhone &amp; iPad · Check IPA build</title>
+<rect x="1.5" y="1.5" width="537" height="149" rx="28" fill="#131316" stroke="#393940" stroke-width="3"/>
+<path d="M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0" transform="translate(42 50) scale(2.1667)" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<g font-family="Inter,Arial,sans-serif"><text x="126" y="72" fill="#fff" font-size="41" font-weight="700">iPhone &amp; iPad</text><text x="126" y="113" fill="#b6b6bd" font-size="25">Check IPA build</text></g>
+</svg>

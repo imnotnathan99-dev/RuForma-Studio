@@ -85,14 +85,16 @@ jobs:
           root = 'https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/'
           p=Path('README.md')
           s=p.read_text()
-          marker='**iPhone and iPad** · The developer build is pending.'
-          assert marker in s
-          p.write_text(s.replace(marker, f'**iPhone and iPad** · [Developer IPA]({root}RuForma-Studio.ipa) · [Checksum]({root}SHA256SUMS-iOS.txt). Apple signing and provisioning are required before installation.'))
+          marker='**iPhone and iPad** · [Check the IPA build](https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52869665446). The developer IPA requires Apple signing and provisioning before installation.'
+          button='<a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52869665446"><img src="docs/brand/ios-status.svg" alt="iPhone and iPad · Check IPA build" width="230"></a>'
+          assert marker in s and button in s
+          s=s.replace(button, f'<a href="{root}RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS developer IPA · Signing required" width="230"></a>')
+          p.write_text(s.replace(marker, f'**iPhone and iPad** · [Download the developer IPA]({root}RuForma-Studio.ipa) · [Checksum]({root}SHA256SUMS-iOS.txt). Apple signing and provisioning are required before installation.'))
           p=Path('site/index.html')
           s=p.read_text()
-          anchor='</a></div><p class="sub">'
+          anchor='<a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52869665446"><span>iPhone &amp; iPad<small>Check IPA build</small></span></a>'
           assert s.count(anchor)==1
-          p.write_text(s.replace(anchor,f'</a><a href="{root}RuForma-Studio.ipa"><span>iOS<small>Developer IPA · Signing required</small></span>{anchor}'))
+          p.write_text(s.replace(anchor,f'<a href="{root}RuForma-Studio.ipa"><span>iPhone &amp; iPad<small>Developer IPA · Signing required</small></span></a>'))
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

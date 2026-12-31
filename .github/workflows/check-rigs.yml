@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85928b3fc7cd0d3871d4d556f0e5438644e68ed1
+          ref: 34b2484b78be7c648d672c4d4b9a9786015df4ff
           persist-credentials: false
       - name: Test robot hinges, a flexible chain, animal and avatar motion
         run: |
@@ -33,7 +33,22 @@ jobs:
                       let idx=if preset=="rigid"{2}else{3};
                       let joint=ed.scene.objects[0].skin.as_ref().unwrap().bones[idx].id;
                       ed.scene.get_mut(joint).unwrap().keys=vec![Key::default(),Key{f:60,rot:Quat::from_rotation_z(1.2),..Default::default()}];
-                      let bytes=crate::io::imo_glb(&ed.scene).unwrap();
+                      let path=std::env::temp_dir().join(format!("assembly-{preset}.glb"));
+                      let opts=crate::io::ExportOpts{only:Some(vec![joint]),..Default::default()};
+                      let bad=path.with_extension("rbxm");
+                      assert!(crate::io::export(&ed.scene,&bad,crate::io::Fmt::Rbxm,&opts).is_err());
+                      assert!(!bad.exists());
+                      crate::io::export(&ed.scene,&path,crate::io::Fmt::Glb,&opts).unwrap();
+                      let bytes=std::fs::read(path).unwrap();
+                      assert_eq!(crate::io::template_parts(&bytes).unwrap().iter().filter(|o|o.skin.is_some()).count(),3);
+                      ed.scene.programs[0]="import ruforma as rf".into();
+                      ed.scene.collections.push(("Machine".into(),true,vec![ed.scene.objects[0].id]));
+                      let project=std::env::temp_dir().join(format!("assembly-{preset}.real"));
+                      ed.scene.save(&project).unwrap();
+                      let restored=Scene::load(&project).unwrap();
+                      assert_eq!(restored.programs,ed.scene.programs);
+                      assert_eq!(restored.collections,ed.scene.collections);
+                      assert!(restored.get(restored.collections[0].2[0]).is_some());
                       let mut reload=Scene{objects:crate::io::template_parts(&bytes).unwrap(),..Default::default()};
                       let pose=crate::anim::posed(&reload,60.,&Default::default());
                       for o in &mut reload.objects {o.rest=Some(Pose::of(o));pose[&o.id].put(o);}

@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod keyframes; mod imo; mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod workspace; mod keyframes; mod imo; mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod compact; mod cpp; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -106,6 +106,7 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 }
 
 struct App {
+    work:workspace::Workspace,
     rig_dialog: bool,
     import_dialog: bool,
     import_mode: rig::character::Mode,
@@ -211,7 +212,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { rig_dialog:false, import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { work:Default::default(),rig_dialog:false, import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -286,7 +287,7 @@ impl App {
     fn pause(&mut self) { self.sound.music(0); self.away.left = Some(std::time::SystemTime::now()); if self.ed.modal.is_some() { self.ed.confirm(); } if !self.stays() { /* The system freezes the app next. Hanging up lets the server hold requests until it is back. */ self.link = None; } if self.ed.dirty && self.stage == Stage::Editor && self.ed.modal.is_none() { self.save(false); } self.mark(); }
     /// The phone's back button. False if there is nothing left to go back from.
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn back(&mut self) -> bool {
+    fn back(&mut self) -> bool { if let Some((cam,_))=self.work.orbit.take(){self.ed.cam=cam;return true;}if self.work.code{self.work.code=false;return true;}
         if self.donations.open {self.donations.open=false;return true;}
         if self.imo.open {self.imo.open=false;return true;}
         if std::mem::take(&mut self.music_open) || std::mem::take(&mut self.fullscreen) { return true; }
@@ -382,7 +383,7 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.imo=Default::default(); self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.work=Default::default();self.work.choose=s==Stage::Editor; self.imo=Default::default(); self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
         self.ed.scene.sky.plain = self.cards.plain;
@@ -439,7 +440,8 @@ impl App {
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
             C::Import => self.import_dialog=true,
             C::AutoRig => self.rig_dialog=true,
-            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Rbxm, false, 1.0, 20000))),
+            C::Showcase => self.start_orbit(), C::CodePad=>self.work.code=true,C::LayoutPick=>self.work.choose=true,
+            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Glb, false, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
             C::AddMenu => self.add_at = Some(ctx.pointer_hover_pos().unwrap_or(ctx.screen_rect().center())),
@@ -911,7 +913,11 @@ impl App {
                     ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose GLB for textured meshes.").color(DIM)).wrap());
                 }
                 ui.add_space(8.0);
-                ui.horizontal(|ui| if primary(ui, "Choose where to save").clicked() { go = true; });
+                let skinned=self.ed.scene.objects.iter().any(|o|o.skin.is_some() && (if only && any{self.ed.sel.contains(&o.id)}else{o.visible}));
+                if skinned && f!=io::Fmt::Glb {
+                    ui.label("This format drops skin weights and bones. Roblox parts can turn into loose wedges.");
+                    if primary(ui,"Switch to rigged GLB").clicked(){f=io::Fmt::Glb;}
+                }else{ui.horizontal(|ui| if primary(ui, "Choose where to save").clicked() { go = true; });}
             });
             if ctx.input(|i| i.key_pressed(Key::Escape)) { open = false; }
             if open { self.export = Some((f, only, k, tris)); }
@@ -1312,6 +1318,7 @@ impl App {
             if self.ed.dirty && self.ed.modal.is_none() && self.stage==Stage::Editor {self.save(false);}
             return;
         }
+        if self.orbit_frame(ctx,now){return;}
         self.welcome();
         self.sound.music(self.set.music_level(self.stage,ctx.input(|i|i.focused)));
         let toasts = self.ed.toast.last().map(|t| t.2);
@@ -1369,7 +1376,7 @@ impl App {
                 }
             }
             Stage::Editor => {
-                self.editor(ctx, now);
+                self.editor(ctx, now);self.workspace_ui(ctx);
                 // Fade in from black
                 let a = 1.0 - ease(t / 0.45);
                 if a > 0.0 { ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("fade"))).rect_filled(ctx.screen_rect(), 0.0, Color32::from_black_alpha((a * 255.0) as u8)); ctx.request_repaint(); }

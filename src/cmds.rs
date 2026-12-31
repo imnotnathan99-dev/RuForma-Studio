@@ -6,7 +6,7 @@ use glam::Vec2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum C {
-    AutoRig,
+    AutoRig, Showcase, CodePad, LayoutPick,
     New, Open, Save, SaveAs, Import, Export, Menu, Undo, Redo, Search, AddMenu, Sound, Music, Link, Keys, Vfx, Effect(u8), FxPlay, Anim, AddKey, Attach, Detach, Record, Sfx, AddRef, Refs, Lamp(bool), Base, Shadows, Lighting,
     Add(Prim), Text, Dup, Delete, DelV, DelE, DelF, Dissolve, DissolveFlat, Join, SepLoose, Separate, Hide, Unhide, Apply, ApplyMods, OriginCenter, OriginCursor, CursorSel, CursorZero,
     Smooth, Flat, Sub, Union, Inter, AddMod(u8), Tab, Sculpt, ObjMode, SV, SE, SF, All, None, Invert, Grow, Shrink, Linked, Bounds, NonManifold, BoxSel,
@@ -47,6 +47,9 @@ pub fn table() -> &'static [Cmd] {
         add(C::Scale, "Scale", ph::RESIZE, "Object", OBJ, Some((n, K::S)));
         add(C::Dup, "Duplicate", ph::COPY, "Object", OBJ, Some((s, K::D)));
         add(C::Delete, "Delete", ph::TRASH, "Object", OBJ, Some((n, K::X)));
+        add(C::Showcase,"Showcase 360°",ph::FILM_STRIP,"View",OBJ,None);
+        add(C::CodePad,"Script editor",ph::STACK,"File",ANY,None);
+        add(C::LayoutPick,"Switch workspace",ph::STACK,"View",ANY,None);
         add(C::AutoRig, "Rig selected model…", ph::LINK_SIMPLE, "Object", OBJ, None);
         add(C::Attach, "Attach to last selected", ph::LINK_SIMPLE, "Object", OBJ, Some((c, K::P)));
         add(C::Detach, "Detach", ph::LINK_BREAK, "Object", OBJ, None);

@@ -97,6 +97,8 @@ impl Language {
 
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 pub struct Scene {
+    #[serde(default)] pub programs:[String;3],
+    #[serde(default)] pub collections:Vec<(String,bool,Vec<u64>)>,
     #[serde(default)] pub language:Language,
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub shots:Vec<crate::scenes::Shot>,
     pub objects: Vec<Object>, #[serde(default)] pub sky: crate::light::Sky, #[serde(default)] pub clip: crate::anim::Clip,

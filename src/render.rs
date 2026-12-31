@@ -413,7 +413,7 @@ vec3 concrete(
     float fade=1.-smoothstep(20.,105.,distance);
     col*=1.+(tile-.5)*.16*fade;
     col*=1.-max(minor*.31,major*.52);
-    col=mix(col,vec3(.46,.50,.56),smoothstep(36.,240.,distance)*.55);
+    col=mix(col,vec3(.46,.50,.56),smoothstep(70.,400.,distance)*.24);
   }
 
   return max(col,vec3(0.035));
@@ -540,7 +540,7 @@ void main(){
  vec3 v=eye-wp;
  vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.235,.25,.28),length(v),true);
  vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
- float haze=1.-exp(-max(length(v)-15.,0.)*.009);
+ float haze=.68*(1.-exp(-max(length(v)-32.,0.)*.0035));
  o=vec4(formaFilm(mix(c+a*lamps(wp,vec3(0.,0.,1.)),skyLow,haze)),1.);
 }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;

@@ -70,7 +70,23 @@ fn fit_roblox(items: &mut [Item], limit: usize) -> Res<usize> {
 pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
     let s = &s.resting();
     if f == Fmt::Luau { std::fs::write(path, crate::drive::luau(s)?).map_err(es)?; return Ok("the car's Roblox code".into()); }
+    let selected;
+    let op=if let Some(ids)=&op.only {
+        let mut joints:std::collections::HashSet<u64>=ids.iter().copied().collect();
+        for o in &s.objects {
+            if ids.contains(&o.id) {if let Some(k)=&o.skin {joints.extend(k.bones.iter().map(|b|b.id));}}
+        }
+        let mut all=ids.clone();
+        for o in &s.objects {
+            if o.skin.as_ref().is_some_and(|k|k.bones.iter().any(|b|joints.contains(&b.id))) && !all.contains(&o.id){all.push(o.id);}
+        }
+        selected=ExportOpts{only:Some(all),scale:op.scale,max_tris:op.max_tris};
+        &selected
+    }else{op};
     let mut it = items(s, op);
+    if f!=Fmt::Glb && it.iter().any(|i|i.o.skin.is_some()){
+        return Err("Use GLB to keep skin weights, joints and animation. No static parts were written.".into());
+    }
     let lamps: Vec<&Object> = s.objects.iter().filter(|o| o.lamp.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
     let fx: Vec<&Object> = s.objects.iter().filter(|o| o.fx.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
     let roblox = matches!(f, Fmt::Rbxm | Fmt::Rbxmx);

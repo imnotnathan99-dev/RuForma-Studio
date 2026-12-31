@@ -1,7 +1,7 @@
 //! Touch-first editor. Keep the full command ribbon available for specialist tools.
 use super::*;
 const BLUE: Color32 = Color32::from_rgb(10, 104, 245);
-fn set_classic(ctx: &Context, value: bool) {
+pub(super) fn set_classic(ctx: &Context, value: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::new("classic ribbon"), value));
 }
 pub fn classic(ctx: &Context) -> bool {
@@ -22,6 +22,11 @@ impl App {
     }
     fn quick_tools(&mut self, ui: &mut Ui, docks: bool, act: &mut Option<C>) {
         ui.spacing_mut().interact_size = vec2(130., 31.);
+        ui.menu_button("Studio",|ui|{
+            for (c,title) in [(C::Showcase,"Showcase 360°"),(C::CodePad,"Script editor"),(C::LayoutPick,"Switch workspace")]{
+                if ui.button(title).clicked(){*act=Some(c);ui.close_menu();}
+            }
+        });
         ui.menu_button("Project", |ui| self.menu_items(ui, "File", act));
         if ui.button("Auto-rig").clicked() {
             *act=Some(C::AutoRig);

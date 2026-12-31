@@ -219,10 +219,10 @@ pub fn menu(
                     .clicked()
                 };
                 ui.horizontal(|ui| {
-                    if button(ui, "New project", true) {
+                    if button(ui, "Create project", true) {
                         cards.choosing = Some(Start::Empty)
                     }
-                    if button(ui, "Open file", false) {
+                    if button(ui, "Open project", false) {
                         out = Some(MenuAct::Open)
                     }
                 });
@@ -239,7 +239,7 @@ pub fn menu(
                     ui.selectable_value(&mut cards.plain, false, "Outdoor");
                     ui.selectable_value(&mut cards.plain, true, "Studio");
                 });
-                ui.label(RichText::new("Templates").font(bold(14.)));
+                ui.label(RichText::new("Start with a template").font(bold(14.)));
                 for pair in [
                     [("Dummy", Start::Dummy), ("Cube", Start::Cube)],
                     [("R6 rig", Start::R6), ("R15 rig", Start::R15)],

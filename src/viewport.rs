@@ -11,6 +11,7 @@ fn e(p: V2, r: Rect) -> Pos2 { pos2(p.x + r.left(), p.y + r.top()) }
 
 #[derive(Default)]
 pub struct View {
+    pub clean:bool,
     pub guests: crate::visitors::Guests,
     pub mouse: V2,
     pub size: V2,
@@ -94,13 +95,13 @@ impl View {
         ui.painter().rect_filled(r, 0.0, BG);
 
         if self.no_stick && self.pad.take().is_some() { self.stop_pad(); }
-        self.input(ui, ed, &resp, r, dt, panel_keys);
+        if !self.clean {self.input(ui, ed, &resp, r, dt, panel_keys);}
         if ed.cam.tick(dt) { ui.ctx().request_repaint(); }
 
         if let Some(rd) = rd {
             if !ed.scene.sky.plain { ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)); }
             let mut f = ed.frame();
-            self.guests.draw(&mut f,ui.ctx(),ed.now,r,dt);
+            if self.clean {f.overlay=Default::default();f.grid=false;}else{self.guests.draw(&mut f,ui.ctx(),ed.now,r,dt);}
             let rd = rd.clone();
             ui.painter().add(egui::PaintCallback { rect: r, callback: Arc::new(egui_glow::CallbackFn::new(move |info, p| {
                 let v = info.viewport_in_pixels();
@@ -108,6 +109,7 @@ impl View {
             })) });
         }
         self.flare(ui, ed, r);
+        if self.clean{return None;}
         self.guests.labels(ui.painter(),r);
         self.overlays(ui, ed, &resp, r);
         act = act.or(self.hud(ui, ed, r, dt));
@@ -116,7 +118,7 @@ impl View {
 
     /// Glare and lens reflections while the sun is in view and nothing stands in front of it.
     fn flare(&self, ui: &Ui, ed: &mut Editor, r: Rect) {
-        let sky = crate::light::Sky::default();
+        let sky = ed.scene.sky;
         if ed.scene.sky.plain || ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
         let Some(s) = ed.cam.project(ed.cam.eye() + sky.day().dir * 1000.0, self.size) else { return };
         if s.x < 0.0 || s.y < 0.0 || s.x > self.size.x || s.y > self.size.y || ed.pick_obj(s, self.size).is_some() { return; }
@@ -136,6 +138,11 @@ impl View {
         light(sun, h * 0.55, [255.0, 224.0, 175.0], 0.42);
         light(sun, h * 0.16, [255.0, 240.0, 210.0], 0.85);
         light(sun, h * 0.035, [255.0, 250.0, 235.0], 1.0);
+        for i in 1..=12 {
+            let w=h*0.017*i as f32;
+            let a=(25.*k*(1.-i as f32/13.)) as u8;
+            p.line_segment([sun-vec2(w,0.),sun+vec2(w,0.)],Stroke::new(1.4,Color32::from_rgba_premultiplied(a,a,a/2,0)));
+        }
         // Thin rays.
         for i in 0..6 {
             let d = Vec2::angled(i as f32 / 6.0 * std::f32::consts::TAU + 0.35) * h * 0.24;

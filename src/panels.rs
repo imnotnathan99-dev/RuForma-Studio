@@ -7,7 +7,7 @@ use glam::Vec3;
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Tab { #[default] Object, Mods, Mat, Sculpt, Scene, Fx }
 #[derive(Default)]
-pub struct Panels { pub props_hidden: bool, pub explorer_hidden: bool, pub tab: Tab, sculpting: bool, filter: String, rename: Option<(u64, String)>, snap: Option<Snap>, open: bool, mat: usize, drag_from: Option<usize>, layer: usize, was: Option<u64>, /** The explorer has its own panel. */ pub split: bool }
+pub struct Panels { pub collection:Option<usize>, pub props_hidden: bool, pub explorer_hidden: bool, pub tab: Tab, sculpting: bool, filter: String, rename: Option<(u64, String)>, snap: Option<Snap>, open: bool, mat: usize, drag_from: Option<usize>, layer: usize, was: Option<u64>, /** The explorer has its own panel. */ pub split: bool }
 
 fn label(ui: &mut Ui, s: &str) { ui.allocate_ui_with_layout(vec2(94.0, 26.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_size(vec2(94.0, 26.0)); ui.add(Label::new(RichText::new(s).color(DIM)).truncate()); }); }
 fn row<R>(ui: &mut Ui, s: &str, f: impl FnOnce(&mut Ui) -> R) -> R { ui.allocate_ui_with_layout(vec2(ui.available_width(), 26.0), Layout::left_to_right(Align::Center), |ui| { label(ui, s); f(ui) }).inner }
@@ -119,7 +119,49 @@ impl Panels {
             p.rect_filled(Rect::from_min_size(c+vec2(-8.0,-4.0),vec2(17.0,12.0)),2.0,gold);
             ui.label(RichText::new(format!("Objects ({})",ed.scene.objects.len())).color(DIM));
         });
-        let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
+        let mut active=self.collection.filter(|&i|i<ed.scene.collections.len());
+        ui.horizontal_wrapped(|ui|{
+            if ui.selectable_label(active.is_none(),"All").clicked(){active=None;}
+            for (model,label) in [(false,"+ Folder"),(true,"+ Model")] {
+                if ui.small_button(label).clicked(){
+                    ed.push("Create collection");
+                    let n=ed.scene.collections.len();
+                    let title=if model{"Model"}else{"Folder"};
+                    ed.scene.collections.push((format!("{title} {}",n+1),model,ed.sel.clone()));
+                    active=Some(n);
+                }
+            }
+        });
+        for (i,(name,model,ids)) in ed.scene.collections.iter().enumerate(){
+            let count=ids.iter().filter(|&&id|ed.scene.get(id).is_some()).count();
+            let icon=if *model{ph::STACK}else{ph::FOLDER_OPEN};
+            if ui.selectable_label(active==Some(i),format!("{icon} {name} ({count})")).clicked(){
+                active=Some(i);
+                if *model {ed.sel=ids.iter().copied().filter(|&id|ed.scene.get(id).is_some()).collect();}
+            }
+        }
+        if let Some(i)=active{
+            if ui.text_edit_singleline(&mut ed.scene.collections[i].0).changed(){ed.dirty=true;}
+            ui.horizontal_wrapped(|ui|{
+                if ui.small_button("Add selection").clicked(){
+                    ed.push("Store parts");
+                    let members=&mut ed.scene.collections[i].2;
+                    for &id in &ed.sel {if !members.contains(&id){members.push(id);}}
+                }
+                if ui.small_button("Select all").clicked(){
+                    ed.sel=ed.scene.collections[i].2.iter().copied().filter(|&id|ed.scene.get(id).is_some()).collect();
+                }
+                if ui.small_button("Remove selection").clicked(){
+                    ed.push("Remove from collection");
+                    ed.scene.collections[i].2.retain(|id|!ed.sel.contains(id));
+                }
+                if ui.small_button("Ungroup").clicked(){
+                    ed.push("Ungroup");ed.scene.collections.remove(i);active=None;
+                }
+            });
+        }
+        self.collection=active;
+        let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o|active.is_none_or(|i|ed.scene.collections[i].2.contains(&o.1.id))).filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
         if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
         for (i, id, name, vis, lock, prim, mods, fx) in rows {
             let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }), Sense::click_and_drag());

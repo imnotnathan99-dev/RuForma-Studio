@@ -15,7 +15,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.id == 52867404882 && github.event.workflow_run.head_sha == '65c6c4dacdf1e85fdc47c62a88c6781022a1bc78') ||
+      ((github.event.workflow_run.id == 52869665446 && github.event.workflow_run.head_sha == '39bf5f49e86f67fab405b12b4eebe667c4fad44d') ||
        (github.event.workflow_run.id == 52868336982 && github.event.workflow_run.head_sha == '5f49d959226e09ce4342db9593f4fe60be600e3f'))
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52869665446"><img src="docs/brand/ios-status.svg" alt="iPhone and iPad · Check IPA build" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS developer IPA · Signing required" width="230"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Check the IPA build](https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52869665446). The developer IPA requires Apple signing and provisioning before installation.
+**iPhone and iPad** · [Download the developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/SHA256SUMS-iOS.txt). Apple signing and provisioning are required before installation.
 
 ## Model, animate and film
 

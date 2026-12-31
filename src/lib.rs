@@ -910,12 +910,13 @@ impl App {
                 ui.horizontal(|ui| { ui.label("Scale"); ui.add(DragValue::new(&mut k).speed(0.01).range(0.0001..=10000.0)); });
                 if matches!(f, io::Fmt::Rbxm | io::Fmt::Rbxmx) {
                     ui.horizontal(|ui| { ui.label("Total source triangles"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
-                    ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose GLB for textured meshes.").color(DIM)).wrap());
+                    ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose FBX for rigs or GLB for textured meshes.").color(DIM)).wrap());
                 }
                 ui.add_space(8.0);
                 let skinned=self.ed.scene.objects.iter().any(|o|o.skin.is_some() && (if only && any{self.ed.sel.contains(&o.id)}else{o.visible}));
-                if skinned && f!=io::Fmt::Glb {
+                if skinned && !matches!(f,io::Fmt::Glb|io::Fmt::Fbx) {
                     ui.label("This format drops skin weights and bones. Roblox parts can turn into loose wedges.");
+                    if primary(ui,"Switch to rigged FBX").clicked(){f=io::Fmt::Fbx;}
                     if primary(ui,"Switch to rigged GLB").clicked(){f=io::Fmt::Glb;}
                 }else{ui.horizontal(|ui| if primary(ui, "Choose where to save").clicked() { go = true; });}
             });

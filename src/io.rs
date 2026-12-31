@@ -15,15 +15,15 @@ pub const IMPORT_EXT: [&str; 10] = ["json", "glb", "gltf", "fbx", "obj", "stl", 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Fmt { Glb, Fbx, Obj, Stl, Rbxm, Rbxmx, /** Code for a car. */ Luau }
 impl Fmt {
-    pub const ALL: [Fmt; 6] = [Fmt::Glb, Fmt::Rbxm, Fmt::Rbxmx, Fmt::Fbx, Fmt::Obj, Fmt::Stl];
+    pub const ALL: [Fmt; 6] = [Fmt::Glb, Fmt::Fbx, Fmt::Rbxm, Fmt::Rbxmx, Fmt::Obj, Fmt::Stl];
     pub fn ext(self) -> &'static str { match self { Fmt::Glb => "glb", Fmt::Fbx => "fbx", Fmt::Obj => "obj", Fmt::Stl => "stl", Fmt::Rbxm => "rbxm", Fmt::Rbxmx => "rbxmx", Fmt::Luau => "luau" } }
     pub fn about(self) -> &'static str {
         match self {
             Fmt::Glb => "Keeps meshes, materials, textures, skin weights, bones and timeline animation.",
-            Fmt::Fbx => "For Blender, Unity, Unreal and Maya. Keeps materials and names.",
+            Fmt::Fbx => "Mesh, bones, weights and timeline motion. Includes UVs and material colors. Use GLB for embedded textures.",
             Fmt::Obj => "Simple geometry with an .mtl file alongside.",
             Fmt::Stl => "For 3D printing. Shape only.",
-            Fmt::Rbxm => "Parts and effects for Roblox. Use GLB for skinned meshes and animation.",
+            Fmt::Rbxm => "Parts and effects for Roblox. Use FBX or GLB for skinned meshes and animation.",
             Fmt::Rbxmx => "Same as RBXM, in readable XML.",
             Fmt::Luau => "Code that makes this car drive in Roblox, with springs, steering and doors that open. Bring the GLB into Studio, then put this in a Script inside it.",
         }
@@ -84,8 +84,8 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
         &selected
     }else{op};
     let mut it = items(s, op);
-    if f!=Fmt::Glb && it.iter().any(|i|i.o.skin.is_some()){
-        return Err("Use GLB to keep skin weights, joints and animation. No static parts were written.".into());
+    if !matches!(f,Fmt::Glb|Fmt::Fbx) && it.iter().any(|i|i.o.skin.is_some()){
+        return Err("Use FBX or GLB to keep skin weights, joints and animation. No static parts were written.".into());
     }
     let lamps: Vec<&Object> = s.objects.iter().filter(|o| o.lamp.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
     let fx: Vec<&Object> = s.objects.iter().filter(|o| o.fx.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
@@ -100,7 +100,7 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
         Fmt::Glb => std::fs::write(path, glb(s, &it, &lamps, op.scale, s.car.is_some())?).map_err(es)?,
         Fmt::Stl => std::fs::write(path, stl(&it, op.scale)).map_err(es)?,
         Fmt::Obj => obj(&it, op.scale, path)?,
-        Fmt::Fbx => std::fs::write(path, fbx(&it, op.scale)).map_err(es)?,
+        Fmt::Fbx => std::fs::write(path, fbx(s, &it, op.scale)?).map_err(es)?,
         Fmt::Luau => {}
         Fmt::Rbxm | Fmt::Rbxmx => {
             let (dom, c) = rbx(&it, &fx, &lamps, op)?;
@@ -114,7 +114,7 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
         }
     }
     if !lamps.is_empty() { note += &if roblox || f == Fmt::Glb { format!(", {} light{}", lamps.len(), if lamps.len() == 1 { "" } else { "s" }) } else { ". Lights were left out, since this format can't hold them".into() }; }
-    if s.animated() { note += if f == Fmt::Glb { ", animated" } else { ". Only GLB files hold the animation, so it was left out" }; }
+    if s.animated() { note += if f == Fmt::Glb { ", animated" } else if f==Fmt::Fbx { ", FBX object and bone motion only" } else { ". Use FBX or GLB for animation" }; }
     if !fx.is_empty() { note += &if roblox { format!(", {} effect{}", fx.len(), if fx.len() == 1 { "" } else { "s" }) } else { ". Effects were left out, since this format can't hold them".into() }; }
     Ok(note)
 }
@@ -620,9 +620,10 @@ fn imp_fbx(path: &Path) -> Res<Vec<Object>> {
     Ok(out)
 }
 
-/// Minimal binary FBX 7.4 writer.
+mod fbx_motion;
+/// Binary FBX 7.4 writer.
 struct Fb(Vec<u8>);
-enum P<'a> { I(i32), L(i64), D(f64), S(&'a str), Da(Vec<f64>), Ia(Vec<i32>) }
+enum P<'a> { I(i32), L(i64), D(f64), S(&'a str), Da(Vec<f64>), Ia(Vec<i32>), La(Vec<i64>), Fa(Vec<f32>) }
 impl Fb {
     fn node(&mut self, name: &str, props: &[P], kids: impl FnOnce(&mut Fb), has_kids: bool) {
         let at = self.0.len();
@@ -638,6 +639,8 @@ impl Fb {
                 P::S(s) => { self.0.push(b'S'); self.0.extend((s.len() as u32).to_le_bytes()); self.0.extend(s.as_bytes()); }
                 P::Da(v) => { self.0.push(b'd'); for x in [v.len() as u32, 0, v.len() as u32 * 8] { self.0.extend(x.to_le_bytes()); } v.iter().for_each(|x| self.0.extend(x.to_le_bytes())); }
                 P::Ia(v) => { self.0.push(b'i'); for x in [v.len() as u32, 0, v.len() as u32 * 4] { self.0.extend(x.to_le_bytes()); } v.iter().for_each(|x| self.0.extend(x.to_le_bytes())); }
+                P::La(v) => { self.0.push(b'l'); for x in [v.len() as u32, 0, v.len() as u32 * 8] { self.0.extend(x.to_le_bytes()); } v.iter().for_each(|x| self.0.extend(x.to_le_bytes())); }
+                P::Fa(v) => { self.0.push(b'f'); for x in [v.len() as u32, 0, v.len() as u32 * 4] { self.0.extend(x.to_le_bytes()); } v.iter().for_each(|x| self.0.extend(x.to_le_bytes())); }
             }
         }
         let pl = (self.0.len() - ps) as u32;
@@ -653,7 +656,9 @@ impl Fb {
     fn v3(&mut self, n: &str, t: &str, v: Vec3) { self.leaf("P", &[P::S(n), P::S(t), P::S(""), P::S("A"), P::D(v.x as f64), P::D(v.y as f64), P::D(v.z as f64)]) }
     fn int(&mut self, n: &str, v: i32) { self.leaf("P", &[P::S(n), P::S("int"), P::S("Integer"), P::S(""), P::I(v)]) }
 }
-fn fbx(it: &[Item], k: f32) -> Vec<u8> {
+fn fbx(sc:&Scene,it: &[Item], k: f32) -> Res<Vec<u8>> {
+    let motion=fbx_motion::Motion::prepare(sc,it,k)?;
+    let (mut models,mut geo,mut ops)=(HashMap::new(),HashMap::new(),vec![]);
     let mut b = Fb(b"Kaydara FBX Binary  \0\x1a\0".to_vec());
     b.0.extend(7400u32.to_le_bytes());
     b.node("FBXHeaderExtension", &[], |b| { b.leaf("FBXHeaderVersion", &[P::I(1003)]); b.leaf("FBXVersion", &[P::I(7400)]); b.leaf("Creator", &[P::S("RuForma Studio")]); }, true);
@@ -662,10 +667,17 @@ fn fbx(it: &[Item], k: f32) -> Vec<u8> {
         b.leaf("P", &[P::S("UnitScaleFactor"), P::S("double"), P::S("Number"), P::S(""), P::D(100.0)]);
     }) }, true);
     let nm: usize = it.iter().map(|i| i.o.mats.len()).sum();
-    b.node("Definitions", &[], |b| { b.leaf("Version", &[P::I(100)]); b.leaf("Count", &[P::I((it.len() * 2 + nm + 1) as i32)]); for (n, c) in [("GlobalSettings", 1), ("Geometry", it.len()), ("Model", it.len()), ("Material", nm)] { b.node("ObjectType", &[P::S(n)], |b| b.leaf("Count", &[P::I(c as i32)]), true); } }, true);
+    let mut defs=vec![("GlobalSettings",1),("Geometry",it.len()),("Model",it.len()+motion.bones.len()),("Material",nm)];
+    defs.extend(motion.counts());
+    b.node("Definitions",&[],|b|{
+        b.leaf("Version",&[P::I(100)]);
+        b.leaf("Count",&[P::I(defs.iter().map(|x|x.1 as i32).sum())]);
+        for (n,c) in defs {if c>0 {b.node("ObjectType",&[P::S(n)],|b|b.leaf("Count",&[P::I(c as i32)]),true);}}
+    },true);
     let mut links: Vec<(i64, i64)> = vec![];
     let mut id = 1000i64;
-    b.node("Objects", &[], |b| for i in it {
+    b.node("Objects", &[], |b| {for i in it {
+        models.insert(i.o.id,id+1);geo.insert(i.o.id,id);
         let (g, m) = (id, id + 1);
         id += 2;
         links.push((m, 0));
@@ -697,15 +709,20 @@ fn fbx(it: &[Item], k: f32) -> Vec<u8> {
                 b.p70(|b| { b.v3("DiffuseColor", "Color", Vec3::new(mt.color[0], mt.color[1], mt.color[2])); b.leaf("P", &[P::S("Opacity"), P::S("double"), P::S("Number"), P::S(""), P::D(mt.color[3] as f64)]); });
             }, true);
         }
+    }
+    motion.emit(b,&mut id,&mut links,&mut ops,&mut models,&geo);
     }, true);
-    b.node("Connections", &[], |b| for (c, p) in &links { b.leaf("C", &[P::S("OO"), P::L(*c), P::L(*p)]); }, true);
+    b.node("Connections", &[], |b| {
+        for (c,p) in links{b.leaf("C",&[P::S("OO"),P::L(c),P::L(p)]);}
+        for (c,p,prop) in ops{b.leaf("C",&[P::S("OP"),P::L(c),P::L(p),P::S(prop)]);}
+    },true);
     b.0.extend([0; 13]);
     b.0.extend([0xfa, 0xbc, 0xab, 0x09, 0xd0, 0xc8, 0xd4, 0x66, 0xb1, 0x76, 0xfb, 0x83, 0x1c, 0xf7, 0x26, 0x7e, 0, 0, 0, 0]);
     while b.0.len() % 16 != 0 { b.0.push(0); }
     b.0.extend(7400u32.to_le_bytes());
     b.0.extend([0; 120]);
     b.0.extend([0xf8, 0x5a, 0x8c, 0x6a, 0xde, 0xf5, 0xd9, 0x7e, 0xec, 0xe9, 0x0c, 0xe3, 0x75, 0x8f, 0x29, 0x0b]);
-    b.0
+    Ok(b.0)
 }
 
 // ------------------------------------------------------------------ Roblox

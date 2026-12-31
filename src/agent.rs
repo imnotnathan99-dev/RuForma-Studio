@@ -126,7 +126,7 @@ fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::ca
             if again { let had: Vec<u64> = scene.objects.iter().map(|o| o.id).collect(); ed.live.cover(ed.scene.objects.iter().map(|o| o.id).filter(|i| !had.contains(i))); }
             let rx = crate::py::run(code, scene);
             let (tx, out) = std::sync::mpsc::channel();
-            let a = json!({ "look": args["look"], "again": again });
+            let a = json!({ "look": args["look"].as_bool().unwrap_or(!crate::files::MOBILE), "again": again });
             std::thread::spawn(move || { let r = rx.recv().unwrap_or_else(|_| Err("Python stopped working. Try again.".into())); let _ = tx.send(r.map(|m| Done { text: String::new(), image: None, what: Made::Scene(Box::new(m), a) })); });
             Ok(Out::Later(out))
         }
@@ -194,7 +194,20 @@ fn apply_python(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
         ed.toast.pop();
     }
     let had = ed.have();
-    let done = ed.atomic("AI Python", |ed| { let l = crate::py::adopt(&mut ed.scene, m); ed.sel = m.active.into_iter().filter(|a| l.contains(a)).collect(); Ok(l) })?;
+    let result=ed.atomic("AI Python",|ed|{
+        let l=crate::py::adopt(&mut ed.scene,m);
+        ed.sel=m.active.into_iter().filter(|a|l.contains(a)).collect();
+        let report=if m.steps.is_empty(){String::new()}else{perform(ed,&m.steps,"Python operation")?};
+        Ok((l,report))
+    });
+    let (done,report)=match result{
+        Ok(v)=>v,
+        Err(err)=>{
+            if args["again"]==true {ed.redo();ed.toast.pop();}
+            if was {ed.enter_anim();ed.seek(at);}
+            return Err(err)
+        }
+    };
     ed.script.1 = true;
     let list = |l: &[&str]| { let more = l.len().saturating_sub(12); let mut s = l[..l.len().min(12)].join(", "); if more > 0 { s += &format!(" and {more} more"); } s };
     let names: Vec<&str> = done.iter().filter_map(|i| ed.scene.get(*i)).map(|o| o.name.as_str()).collect();
@@ -203,7 +216,7 @@ fn apply_python(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
     let moves = done.iter().any(|i| ed.scene.get(*i).is_some_and(|o| !o.keys.is_empty()));
     if let Some((a, b)) = ed.scene.bounds(&|o| o.visible && !o.soft() && (done.is_empty() || done.contains(&o.id))) { let d = b - a; t += &format!("\nSize of it: {:.2} wide (X), {:.2} deep (Y), {:.2} high (Z), from z {:.2} to {:.2}.", d.x, d.y, d.z, a.z, b.z); }
     if !m.said.trim().is_empty() { t += &format!("\nPrinted:\n{}", m.said.trim()); }
-    if !m.steps.is_empty() { match perform(ed, &m.steps, "real step") { Ok(s) => t += &format!("\n{s}"), Err(e) => t += &format!("\nThe rest of the script stands, but a step for RuForma Studio didn't work. {e}") } }
+    if !report.is_empty() { if done.is_empty(){t=report}else{t+=&format!("\n{report}")} }
     if moves { ed.enter_anim(); ed.seek(0.0); ed.play = true; } else if was && !ed.anim && ed.mode == Mode::Object { ed.enter_anim(); ed.seek(at); }
     if empty { ed.frame_all(); }
     if !crate::files::MOBILE && crate::live::ON.load(std::sync::atomic::Ordering::Relaxed) { ed.reveal(&had); }
@@ -1066,7 +1079,7 @@ fn describe(ed: &Editor) -> String {
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "project_language":scene.language.title(), "tool_guidance":"Python uses python (bpy, real, mathutils subset). Rhai uses script. C++ uses cpp or script with void build(){ box(\"Base\",0,0,1,2,2,2,\"#8899aa\"); } and typed loops. Auto accepts all. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "project_language":scene.language.title(), "tool_guidance":"For fast Python, start with import ruforma as rf then rf.box(name,size,at,color), rf.sphere(name,radius,at,color), rf.mesh(name,vertices,faces,color), rf.ring(name,count,radius,z,size,color), or rf.step(op,**fields). No bpy in this mode. For existing objects use regular Python with bpy, real and mathutils. Rhai uses script. C++ uses cpp or script with void build(){ box(\"Base\",0,0,1,2,2,2,\"#8899aa\"); } and typed loops. Auto accepts all. If Python fails use build with small step batches.", "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

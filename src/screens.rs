@@ -236,7 +236,7 @@ pub fn menu(
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Stage").color(DIM));
-                    ui.selectable_value(&mut cards.plain, false, "Daylight");
+                    ui.selectable_value(&mut cards.plain, false, "Outdoor");
                     ui.selectable_value(&mut cards.plain, true, "Studio");
                 });
                 ui.label(RichText::new("Templates").font(bold(14.)));

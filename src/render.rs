@@ -126,21 +126,17 @@ const FORMA_FILM:&str="vec3 formaFilm(vec3 c){
  c=mix(vec3(dot(c,l)),c,1.065);
  return pow(clamp((c-.5)*1.035+.5,0.,1.),vec3(1./2.2));
 }";
-const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time; uniform bool plain;
+const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time; uniform bool plain; uniform vec3 sund,sunc;
 
 #define MOBILE 1
-const float tod=15.;
+uniform vec3 skyTop, skyLow;
 const float PI=3.14159265359;
 const float FAR=1800.0;
 
-const vec3 SUN_COLOR=vec3(1.0,0.80,0.44);
-const vec3 SKY_LIGHT=vec3(0.52,0.67,0.90);
+#define SUN_COLOR sunc
+#define SKY_LIGHT ambu
 
-vec3 sunDirection(){
-  /* tod = hour of day (7..18). 15.0 = 3 PM: sun in the west, about 40 degrees up */
-  float a=clamp((tod-6.0)/12.0,0.0,1.0)*PI;
-  return normalize(vec3(-cos(a)*0.92,max(sin(a),0.05)*0.95,-0.30));
-}
+vec3 sunDirection(){return normalize(vec3(sund.x,sund.z,-sund.y));}
 
 float saturate(float v){
   return clamp(v,0.0,1.0);
@@ -193,25 +189,7 @@ vec3 skyBase(vec3 rd){
   float h=max(rd.y,0.0);
   float mu=max(dot(rd,sun),0.0);
 
-  vec3 horizon=vec3(0.52,0.70,0.97);
-  vec3 middle=vec3(0.14,0.42,0.92);
-  vec3 zenith=vec3(0.04,0.22,0.74);
-
-  vec3 col=mix(
-    horizon,middle,
-    smoothstep(0.0,0.38,h)
-  );
-
-  col=mix(
-    col,zenith,
-    smoothstep(0.22,0.96,h)
-  );
-
-  float rayleigh=0.75*(1.0+mu*mu);
-
-  col+=vec3(0.032,0.056,0.102)
-      *rayleigh*exp(-h*3.5);
-
+  vec3 col=mix(skyLow,skyTop,1.0-exp(-3.9*h));
   float g=0.76;
 
   float mie=(1.0-g*g)/
@@ -230,7 +208,7 @@ vec3 skyBase(vec3 rd){
     mu
   );
 
-  col+=vec3(1.0,0.93,0.74)*disk*30.0;
+  col+=sunc*disk*22.0;
 
   return col;
 }
@@ -243,12 +221,12 @@ vec3 sky(vec3 rd){
 
     vec2 p=rd.xz/(rd.y+0.095)*1.38;
 
-    p+=vec2(time*0.006,time*0.0018);
+    p+=vec2(time*0.004,time*0.0016);
 
     float n=fbm(p);
 
     float shape=smoothstep(
-      0.585,0.80,n
+      0.49,0.74,n
     );
 
     float fade=smoothstep(
@@ -282,7 +260,7 @@ vec3 sky(vec3 rd){
       14.0
     );
 
-    clouds+=SUN_COLOR*silver*1.1;
+    clouds=clouds*skyLow+SUN_COLOR*silver*0.72;
 
     col=mix(
       col,
@@ -309,18 +287,14 @@ const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((g
 const PLATE_F: &str = "in vec3 wp; uniform vec3 eye; uniform bool plain; out vec4 o;
 
 #define MOBILE 1
-const float tod=15.;
+uniform vec3 skyTop, skyLow;
 const float PI=3.14159265359;
 const float FAR=1800.0;
 
-const vec3 SUN_COLOR=vec3(1.0,0.80,0.44);
-const vec3 SKY_LIGHT=vec3(0.52,0.67,0.90);
+#define SUN_COLOR sunc
+#define SKY_LIGHT ambu
 
-vec3 sunDirection(){
-  /* tod = hour of day (7..18). 15.0 = 3 PM: sun in the west, about 40 degrees up */
-  float a=clamp((tod-6.0)/12.0,0.0,1.0)*PI;
-  return normalize(vec3(-cos(a)*0.92,max(sin(a),0.05)*0.95,-0.30));
-}
+vec3 sunDirection(){return normalize(vec3(sund.x,sund.z,-sund.y));}
 
 float saturate(float v){
   return clamp(v,0.0,1.0);
@@ -373,25 +347,7 @@ vec3 skyBase(vec3 rd){
   float h=max(rd.y,0.0);
   float mu=max(dot(rd,sun),0.0);
 
-  vec3 horizon=vec3(0.52,0.70,0.97);
-  vec3 middle=vec3(0.14,0.42,0.92);
-  vec3 zenith=vec3(0.04,0.22,0.74);
-
-  vec3 col=mix(
-    horizon,middle,
-    smoothstep(0.0,0.38,h)
-  );
-
-  col=mix(
-    col,zenith,
-    smoothstep(0.22,0.96,h)
-  );
-
-  float rayleigh=0.75*(1.0+mu*mu);
-
-  col+=vec3(0.032,0.056,0.102)
-      *rayleigh*exp(-h*3.5);
-
+  vec3 col=mix(skyLow,skyTop,1.0-exp(-3.9*h));
   float g=0.76;
 
   float mie=(1.0-g*g)/
@@ -410,7 +366,7 @@ vec3 skyBase(vec3 rd){
     mu
   );
 
-  col+=vec3(1.0,0.93,0.74)*disk*30.0;
+  col+=sunc*disk*22.0;
 
   return col;
 }
@@ -453,7 +409,10 @@ vec3 concrete(
   if(isGround){
     float minor=gridLine(st/2.,0.008)*(1.-smoothstep(14.,65.,distance));
     float major=gridLine(st/8.,0.004)*(1.-smoothstep(42.,155.,distance));
-    col*=1.-max(minor*0.21,major*0.40);
+    float tile=mod(dot(floor(st/2.),vec2(1.)),2.);
+    float fade=1.-smoothstep(20.,105.,distance);
+    col*=1.+(tile-.5)*.16*fade;
+    col*=1.-max(minor*.31,major*.52);
     col=mix(col,vec3(.46,.50,.56),smoothstep(36.,240.,distance)*.55);
   }
 
@@ -533,13 +492,13 @@ vec3 lighting(
 
   vec3 direct=
     (diffuse+specular)*
-    SUN_COLOR*6.8*NdotL*shadow;
+    SUN_COLOR*3.4*NdotL*shadow;
 
   float hemisphere=
     normal.y*0.5+0.5;
 
   vec3 indirect=mix(
-    vec3(0.34,0.27,0.17),
+    ambd,
     SKY_LIGHT,
     hemisphere
   );
@@ -579,9 +538,10 @@ void main(){
  }
  vec3 p=vec3(wp.x,wp.z,-wp.y);
  vec3 v=eye-wp;
- vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.35,.365,.395),length(v),true);
+ vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.235,.25,.28),length(v),true);
  vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
- o=vec4(formaFilm(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
+ float haze=1.-exp(-max(length(v)-15.,0.)*.009);
+ o=vec4(formaFilm(mix(c+a*lamps(wp,vec3(0.,0.,1.)),skyLow,haze)),1.);
 }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
@@ -598,7 +558,7 @@ vec3 env(vec3 p, vec3 d, float r, float s){
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
   vec3 f=ambd;
   if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3);
-    f=vec3(.35,.365,.395)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
+    f=vec3(.235,.25,.28)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
   c=mix(f,c,smoothstep(-.02-r*.6,.02+r*.6,d.z)); c=mix(c,amb(d),r*r);
   float a=max(dot(d,sund),0.); return c+sunc*(s*pow(a,mix(900.,4.,sqrt(r)))*mix(9.,.35,sqrt(r))+pow(a,10.)*.5*g*smoothstep(-.1,.1,d.z)); }
 void main(){
@@ -906,9 +866,9 @@ impl Renderer {
                     }
                 }
             }
-            let day = crate::light::Sky {plain:f.sky.plain,..Default::default()}.day();
+            let day = f.sky.day();
             let lit = f.shading != Shading::Wire;
-            let sh = lit && crate::light::Sky::default().shadows && !f.xray && self.shadows(gl, f, day.dir);
+            let sh = lit && f.sky.shadows && !f.xray && self.shadows(gl, f, day.dir);
             self.target(gl, w, h);
             gl.bind_framebuffer(glow::FRAMEBUFFER, self.ms.as_ref().map(|m| m.fb));
             gl.disable(glow::SCISSOR_TEST);
@@ -932,16 +892,17 @@ impl Renderer {
                 static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
                 gl.uniform_1_f32(u(self.sky,"time").as_ref(), CLOCK.get_or_init(std::time::Instant::now).elapsed().as_secs_f32());
                 gl.uniform_matrix_4_f32_slice(u(self.sky, "ivp").as_ref(), false, &m.inverse().to_cols_array());
-                for (n, v) in [("top", day.top), ("low", day.low), ("sund", day.dir), ("sunc", day.sun)] { gl.uniform_3_f32(u(self.sky, n).as_ref(), v.x, v.y, v.z); }
+                for (n, v) in [("skyTop", day.top), ("skyLow", day.low), ("sund", day.dir), ("sunc", day.sun)] { gl.uniform_3_f32(u(self.sky, n).as_ref(), v.x, v.y, v.z); }
                 gl.bind_vertex_array(Some(self.empty));
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_mask(true);
                 // From underneath, the plate would only be in the way.
-                if crate::light::Sky::default().base && if f.cam.ortho { f.cam.forward().z < 0.0 } else { f.cam.eye().z > 0.0 } {
+                if f.sky.base && if f.cam.ortho { f.cam.forward().z < 0.0 } else { f.cam.eye().z > 0.0 } {
                     let p = self.plate;
                     gl.use_program(Some(p));
                     self.lights(gl, p, f, &day, sh);
+                    for (n,v) in [("skyTop",day.top),("skyLow",day.low)]{gl.uniform_3_f32(u(p,n).as_ref(),v.x,v.y,v.z);}
                     gl.uniform_matrix_4_f32_slice(u(p, "vp").as_ref(), false, &mf);
                     let e = f.cam.eye();
                     gl.uniform_3_f32(u(p, "eye").as_ref(), e.x, e.y, e.z);
@@ -959,7 +920,7 @@ impl Renderer {
                 for (n, v) in [("eye", e), ("right", r), ("up", up), ("fwd", fw)] { gl.uniform_3_f32(u(p, n).as_ref(), v.x, v.y, v.z); }
                 gl.uniform_1_i32(u(p, "mode").as_ref(), (f.shading == Shading::Material) as i32);
                 gl.uniform_1_i32(u(p, "checker").as_ref(), f.checker as i32);
-                gl.uniform_1_i32(u(p, "floor_on").as_ref(), crate::light::Sky::default().base as i32);
+                gl.uniform_1_i32(u(p, "floor_on").as_ref(), f.sky.base as i32);
                 gl.uniform_1_i32(u(p, "ortho").as_ref(), f.cam.ortho as i32);
                 gl.uniform_1_i32(u(p, "tex").as_ref(), 0);
                 self.lights(gl, p, f, &day, sh);

@@ -358,7 +358,13 @@ fn finish(result:Output,from:Vec<Object>,sky:crate::light::Sky)->R<Made>{
     collect(out,Desk{kept,thing,said,..Default::default()},from,sky)
 }
 
+fn geometry_only(code:&str)->bool{
+    code.lines().map(str::trim).find(|s|!s.is_empty()&&!s.starts_with('#')).is_some_and(|s|
+        s=="import ruforma" || s.starts_with("import ruforma as ") || s.starts_with("from ruforma import "))
+}
 fn work(code:&str, scene:Scene)->R<Made>{
+    // This module can only queue native steps. Never copy or replace pre-existing meshes.
+    let scene=if geometry_only(code){Scene::default()}else{scene};
     let sky=scene.sky;
     #[cfg(target_os="android")]
     {
@@ -477,6 +483,18 @@ fn interpret_inner(code:&str,scene:Scene,phase:&dyn Fn(&str),commit:impl FnOnce(
     let r = py.enter(|vm| {
         let run = |src: &str, name: &str, scope: &vm::scope::Scope| vm.run_string(scope.clone(), src, name);
         let base = vm.new_scope_with_builtins();
+        if geometry_only(code) {
+            let setup=include_str!("py/base.py").split_once("_module('functools'").unwrap().0;
+            run(setup,"<geometry modules>",&base).map_err(|e|wrong(vm,e,""))?;
+            base.globals.set_item("SRC_geometry",vm.ctx.new_str(include_str!("py/ruforma.py")).into(),vm).map_err(|e|wrong(vm,e,""))?;
+            run("sys.path=[]\nrf=_module('ruforma', SRC_geometry)","<geometry>",&base).map_err(|e|wrong(vm,e,""))?;
+            let own=vm.new_scope_with_builtins();
+            run("__name__='__main__'\nimport math", "<helpers>",&own).map_err(|e|wrong(vm,e,""))?;
+            phase("geometry script");
+            run(code,"<script>",&own).map_err(|e|wrong(vm,e,code))?;
+            run("_real.call('finish',dict(objects=[],meshes=[],steps=rf._steps))","<geometry result>",&base).map_err(|e|wrong(vm,e,code))?;
+            return Ok(());
+        }
         for (name, src) in FILES {
             // While working on these files, a test can take them as they are now.
             #[cfg(test)] let src = std::env::var("REAL_PY").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.py")).ok()).unwrap_or(src.into());
@@ -585,6 +603,19 @@ mod t {
     fn go(e: &mut Editor, code: &str) -> R<String> {
         let m = run(code.into(), e.scene.resting()).recv().unwrap()?;
         agent::python_now(e, &m, &json!({ "look": false })).map(|d| d.text)
+    }
+    #[test]
+    fn studio_native_python_batch(){
+        let mut ed=Editor::new(Scene::default());
+        go(&mut ed,"import ruforma as rf\nrf.box('Keep')").unwrap();
+        let keep=ed.scene.objects[0].id;
+        go(&mut ed,"from ruforma import ring\nring('Blade',8,2,1,(1,.2,.3))").unwrap();
+        assert_eq!(ed.scene.objects.len(),9);
+        assert!(go(&mut ed,"import ruforma as r\nr.box('Rollback')\nr.step('invalid')").is_err());
+        assert_eq!(ed.scene.objects.len(),9);
+        ed.undo();
+        assert_eq!(ed.scene.objects.len(),1);
+        assert_eq!(ed.scene.objects[0].id,keep);
     }
     #[test]
     fn studio_python_helpers(){

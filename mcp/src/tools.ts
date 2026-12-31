@@ -1,3 +1,4 @@
+import {rigGuidance,rigTool} from "./rigging";
 import { guidance, designTool, pythonTip } from "./design";
 // What a connected AI (ChatGPT, Claude, Gemini or any other MCP client) can do in RuForma Studio. The app checks every value again before using it.
 import { GUIDES } from "./guides";
@@ -197,7 +198,7 @@ const soundLayer = {
 const none = { type: "object", properties: {}, additionalProperties: false };
 const nameOf = (d: string) => str(d);
 
-export const TOOLS = [designTool,
+export const TOOLS = [rigTool,designTool,
   {name:"send_to_imo",title:"Send model to IMO",description:"Send visible geometry, textures and clips once to the user-paired IMO inbox. Requires explicit in-app permission. Never request passwords or codes.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}},
   {
     "name": "scenes",
@@ -467,7 +468,7 @@ export const TOOLS = [designTool,
   },
 ];
 
-export const INSTRUCTIONS = guidance +
+export const INSTRUCTIONS = rigGuidance + guidance +
   "RuForma Studio is a 3D modeling app running on the user's computer. Z is up, the front faces -Y, and right is +X. The floor is at z = 0, and positions are object centers, so a 2-unit cube resting on the floor sits at z = 1. " +
   "Call get_scene before changing an existing scene.\n\n" +
   "Build like a skilled 3D modeler. Do not assemble things out of stacked primitives such as cubes, spheres and cylinders. That looks crude, and users have asked for real modeling. Instead:\n" +

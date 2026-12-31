@@ -1,3 +1,4 @@
+import {rigSteps} from "./rigging";
 import { design } from "./design";
 // MCP server for RuForma Studio. ChatGPT, Claude, Gemini or any other MCP client calls /mcp/<key>; the app holds a WebSocket open on /app with the same key.
 // The key is made by the app, 160 random bits, and picks the room the two meet in.
@@ -89,8 +90,8 @@ export class Room extends DurableObject<Env> {
         const args = m.params?.arguments ?? {};
         if (name === "how_to") { const g = GUIDES[String((args as any).topic)]; return ok({ content: [{ type: "text", text: g ?? `There is no guide for that. There are: ${Object.keys(GUIDES).join(", ")}` }], isError: !g }); }
         let recipe;
-        if(name==="design_model"){
-          try { recipe=design(args); }
+        if(name==="design_model"||name==="rig_model"){
+          try { recipe=name==="rig_model"?rigSteps(args):design(args); }
           catch(e){return ok({isError:true,content:[{type:"text",text:String(e)}]});}
         }
         const r = recipe ? await this.ask("build",{steps:recipe,look:args.look===true},from) : name === "add_reference" ? await this.reference(args, from) : await this.ask(name, args, from);

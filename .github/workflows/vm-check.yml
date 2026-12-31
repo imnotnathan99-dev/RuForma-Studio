@@ -55,7 +55,7 @@ jobs:
           PY
           test -f "$ANDROID_HOME/platforms/android-35/android.jar" && test -x "$ANDROID_HOME/build-tools/35.0.0/d8" || (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           export ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.0 NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
-          ABIS=x86_64 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 bash android/build.sh
+          ABIS=x86_64 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 bash android/build.sh
       - name: Start emulator and run both Python paths
         run: |
           set -eu
@@ -64,8 +64,16 @@ jobs:
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
           img='system-images;android-33;google_apis;x86_64'
           (yes || true) | sdkmanager "emulator" "$img" >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n probe -k "$img" --force
-          emulator @probe -no-snapshot -no-window -noaudio -gpu swiftshader_indirect -no-boot-anim > /tmp/emu.log 2>&1 &
+          if [ ! -f "$ANDROID_AVD_HOME/probe.ini" ]; then
+            ini=$(find "$HOME" "$ANDROID_HOME" -name probe.ini -print -quit)
+            test -f "$ini"
+            export ANDROID_AVD_HOME=$(dirname "$ini")
+          fi
+          emulator -list-avds | grep -F probe
+          emulator -avd probe -no-snapshot -no-window -noaudio -gpu swiftshader_indirect -no-boot-anim > /tmp/emu.log 2>&1 &
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail /tmp/emu.log; exit 1; }
           adb install -r target/real.apk
           adb logcat -c

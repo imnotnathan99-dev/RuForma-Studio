@@ -1,5 +1,7 @@
 # Sets up what a script can import. Runs before every script.
 import sys, _real
+# Modeling scripts use only the worker thread.
+sys.modules["_thread"] = None
 
 class _Out:
     encoding = 'utf-8'

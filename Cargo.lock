@@ -3729,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "real"
-version = "1.0.38"
+version = "1.0.39"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -4102,6 +4102,7 @@ dependencies = [
  "malachite-q",
  "num-complex",
  "num-traits",
+ "parking_lot",
  "radium",
  "rustpython-literal",
  "rustpython-unicode",

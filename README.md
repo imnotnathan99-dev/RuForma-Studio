@@ -1,27 +1,27 @@
 <p align="center">
-  <img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio · 1.0.37 · Model, rig and animate in 3D.">
+  <img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio · 1.0.39 · Model, rig and animate in 3D.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS developer IPA · Signing required" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS developer IPA · Signing required" width="230"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.37">Release notes</a> &nbsp; · &nbsp;
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.39">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
   <a href="#pair-the-editors">Pair the editors</a> &nbsp; · &nbsp;
   <a href="#connect-an-ai">Connect an AI</a> &nbsp; · &nbsp;
   <a href="docs/DONATE.md">Donate</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
+**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Download the developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.37/SHA256SUMS-iOS.txt). Apple signing and provisioning are required before installation.
+**iPhone and iPad** · [Download the developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/SHA256SUMS.txt). Apple signing and provisioning are required before installation.
 
 ## Model, animate and film
 
@@ -55,10 +55,19 @@ Open **Connect AI** on the home screen or **More → AI connections** in a proje
 
 ### Build with an assistant
 
-Ask the assistant to call `get_scene` before editing. Reconnect or refresh its tools if `cpp` is missing.
+Try **“Build a brass diving helmet.”** Your connected assistant can choose proportions, finishes and details from that single line. Refresh the connection if `design_model` is missing. The assistant supplies the design and RuForma turns it into editable meshes.
+
+<img src="docs/screenshots/helmet.webp" width="380" alt="Brass helmet with a barred blue faceplate, port guards and a flared collar">
+
+[Download the sample helmet](docs/BrassHelmet.glb) · 58 editable meshes · 7,480 triangles. Rendered from the output of `design_model` in a separate preview viewer.
+
+Choose **Outdoor** for a clouded sky, distance haze and a matte baseplate. Change the time of day to check the model in different light.
+
+![Daylight preview rendered with the Outdoor viewport shaders](docs/screenshots/outdoor.webp)
 
 | Tool | What to ask for |
 | --- | --- |
+| `design_model` | Shape custom profiles, mirror details and apply materials without launching Python. Each batch supports up to 96 parts and 19,800 triangles. |
 | `cpp` | Repeat shapes with typed variables, loops and math. Generate custom meshes from vertices and faces. |
 | `python` | Shape surfaces with `real` helpers or the supported subset of `bpy`, `bmesh` and `mathutils`. |
 | `build` | Set `merge: true` on an animate step to keep keys on other frames. |
@@ -80,18 +89,19 @@ void build() {
 }
 ```
 
-For Python, start with a short script and check the scene before adding detail.
+For lightweight Python modeling, begin with the import below. This mode skips loading the existing scene and Blender helpers. Undo removes the whole batch.
 
 ```python
-real.box("Base", (4, 4, 0.4), at=(0, 0, 0.2), material="#505865")
-real.sphere("Orb", radius=1, position=(0, 0, 1.4), color="#86b2ff")
+import ruforma as rf
+rf.box("Base", (4, 4, 0.4), at=(0, 0, 0.2), color="#505865")
+rf.sphere("Orb", radius=1, at=(0, 0, 1.4), color="#86b2ff")
 ```
 
-If a build is still processing, check `get_scene.last_build` before resubmitting. After a Python error, use `edit` to replace the exact failing line. Split large scripts into smaller steps if a phone hits the time limit.
+If a build is still processing, check `get_scene.last_build` before resubmitting. If the interpreter stops during startup, switch to `design_model` or `build`. For a script error, use `edit` to replace the exact failing line. Split large scripts into smaller steps if a phone hits the time limit.
 
 </details>
 
-[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.37/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.37) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
+[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/8ebf2f2cfcfd90d6ad2682ec24fce55821225f0f/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.39) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
 
 ## Support RuForma Studio
 
@@ -101,4 +111,4 @@ Scroll down to **Donate** on Home or open **More → Workspace → Donate** and 
 
 ## Credits
 
-[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.37/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.37/assets/SOUNDS.md)
+[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.39/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.39/assets/SOUNDS.md)

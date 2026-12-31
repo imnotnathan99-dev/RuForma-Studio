@@ -1,0 +1,55 @@
+name: Check motion after auto-rig and GLB reimport
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-rigs.yml']
+permissions:
+  contents: read
+jobs:
+  test-motion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1c093679bb97464d44309af71afd98f041f95b9a
+          persist-credentials: false
+      - name: Animate a static dog and two imported block avatars
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('src/rig.rs')
+          code="""
+              #[test]
+              fn inspect_autorig_motion() {
+                  let (model,id)=dog();
+                  let mut raw=model.get(id).unwrap().clone();
+                  raw.skin=None;
+                  let prop=character::prepare(vec![Object::new("Barrel",(*raw.mesh).clone())],"Barrel",character::Mode::Auto).unwrap();
+                  assert_eq!(prop.len(),1);
+                  assert!(prop[0].skin.is_none());
+                  for (name,parts) in [
+                      ("Dog",vec![raw]),
+                      ("R6",crate::io::template_parts(include_bytes!("../assets/rigs/noob-r6.glb")).unwrap()),
+                      ("R15",crate::io::template_parts(include_bytes!("../assets/rigs/dummy-r15.glb")).unwrap()),
+                  ] {
+                      let mut sc=Scene{objects:character::prepare(parts,name,character::Mode::Auto).unwrap(),..Default::default()};
+                      let body=sc.objects.iter().find(|o|o.skin.is_some() && o.attach.is_none()).unwrap().id;
+                      let k=sc.get(body).unwrap().skin.as_ref().unwrap();
+                      assert_eq!(k.bones.len(),17);
+                      act(&mut sc,body,&Act{kind:"Walk",from:0.,to:1.,times:None,amount:1.,distance:2.,dir:Vec3::ZERO}).unwrap();
+                      let bytes=crate::io::imo_glb(&sc).unwrap();
+                      let path=std::env::temp_dir().join(format!("{name}.glb"));
+                      std::fs::write(&path,&bytes).unwrap();
+                      let objects=character::prepare(crate::io::import(&path).unwrap(),name,character::Mode::Auto).unwrap();
+                      assert_eq!(objects.iter().filter(|o|o.bone.is_some()).count(),17);
+                      let moving=objects.iter().filter(|o|o.bone.is_some() && o.keys.iter().any(|k|k.rot.w.abs()<0.9999)).count();
+                      assert!(moving>0);
+                      println!("{} has {} moving joints after export and reload",name,moving);
+                  }
+              }
+          """
+          p.write_text(p.read_text().replace("    fn dog() -> (Scene, u64) {",code+"    fn dog() -> (Scene, u64) {"))
+          PY
+          cargo test --features rustpython-vm/threading --locked --lib --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.opt-level=0' -- inspect_autorig_motion --nocapture

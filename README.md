@@ -1,12 +1,14 @@
-<p align="center">
-  <img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio · 1.0.42 · Model, rig and animate in 3D.">
-</p>
+<p align="center"><img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio — Build animated models on Android and Windows. Export GLB to keep bones and skin weights."></p>
+
+<p align="center"><strong>Build animated models on Android and Windows. Export GLB to keep bones and skin weights.</strong></p>
 
 <p align="center">
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.42/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.42/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.39 developer IPA · Signing required" width="230"></a>
 </p>
+
+<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.42/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
 
 <p align="center">
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.42">Release notes</a> &nbsp; · &nbsp;
@@ -21,7 +23,7 @@
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Download the 1.0.39 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/SHA256SUMS.txt). Apple signing and provisioning are required. Check [the current release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.42) for newer iOS builds.
+**iPhone and iPad** · [Download the 1.0.39 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.39/SHA256SUMS.txt). Apple signing and provisioning are required. The developer build is older than the Android and Windows downloads.
 
 ## Choose a workspace
 

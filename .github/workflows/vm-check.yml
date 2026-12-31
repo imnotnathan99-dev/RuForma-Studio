@@ -35,11 +35,11 @@ jobs:
           s=f.read_text()
           p=s.index('        Core.init(')
           s=s[:p]+'''
-                  if (getIntent().hasExtra("probe")) {
+                  if (getIntent().hasExtra("probe") && PROBE_ONCE.compareAndSet(false,true)) {
                       new Thread(() -> {
                           try {
                               for(String kind:new String[]{"fast","full","fast"}) {
-                                  File dir=new File(getCacheDir(),kind);
+                                  File dir=new File(new File(getCacheDir(),java.util.UUID.randomUUID().toString()),kind);
                                   dir.mkdirs();
                                   if(!Core.runPython(dir.getAbsolutePath()))throw new Exception("Binder failure "+kind);
                                   String out=new String(java.nio.file.Files.readAllBytes(new File(dir,"out").toPath()));
@@ -51,7 +51,7 @@ jobs:
                       }).start();
                   }
           '''+s[p:]
-          f.write_text(s)
+          f.write_text(s.replace("public final class MainActivity extends Activity {","public final class MainActivity extends Activity { private static final java.util.concurrent.atomic.AtomicBoolean PROBE_ONCE=new java.util.concurrent.atomic.AtomicBoolean();"))
           PY
           test -f "$ANDROID_HOME/platforms/android-35/android.jar" && test -x "$ANDROID_HOME/build-tools/35.0.0/d8" || (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           export ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.0 NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
@@ -81,6 +81,7 @@ jobs:
           for i in {1..45}; do
             sleep 2
             adb logcat -d -s StudioProbe AndroidRuntime libc DEBUG > /tmp/results
+            if grep -q "E StudioProbe" /tmp/results; then grep StudioProbe /tmp/results; exit 1; fi
             if grep -q 'ALL PASSED' /tmp/results; then grep StudioProbe /tmp/results; exit 0; fi
           done
           tail -120 /tmp/results

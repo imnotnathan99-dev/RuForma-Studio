@@ -146,7 +146,8 @@ pub fn selection(sc:&mut Scene,ids:&[u64],mode:Mode)->R<(u64,usize)>{
     let count=fitted.len()-ids.len();
     if sc.objects.len()+count>5000{return Err("Not enough space in this scene for the bones".into())}
     for mut o in fitted.drain(..){
-        if ids.contains(&o.id){*sc.get_mut(o.id).unwrap()=o;}else{
+        let id=o.id;
+        if ids.contains(&id){*sc.get_mut(id).unwrap()=o;}else{
             o.name=sc.unique_name(&o.name);
             sc.objects.push(o);
         }

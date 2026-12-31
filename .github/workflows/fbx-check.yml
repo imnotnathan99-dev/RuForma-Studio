@@ -13,7 +13,7 @@ jobs:
         with:
           ref: 075aaf0605297f43c3ac88be908bc7ed95a1b487
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev blender
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev blender python3-numpy
       - name: Export a robot by selecting one joint
         run: |
           export RU_FBX_TEST_DIR="$PWD"
@@ -42,4 +42,5 @@ jobs:
           print('Vertex displacement',moves,flush=True)
           assert moves['Arm']>0.1 and moves['Base']<0.001
           PY
-          blender -b --factory-startup --python-exit-code 1 -P /tmp/check.py
+          echo "TEST_ROBOT=$(base64 -w0 ruforma-robot.fbx)"
+          PYTHONPATH=/usr/lib/python3/dist-packages blender -b --python-use-system-env --factory-startup --python-exit-code 1 -P /tmp/check.py

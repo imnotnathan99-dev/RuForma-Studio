@@ -1,0 +1,70 @@
+name: Release the verified Android build of RuForma Studio 1.0.37
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apks-v1.0.37.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: ruforma-android-releases
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: '52867404882'
+      SOURCE: '65c6c4dacdf1e85fdc47c62a88c6781022a1bc78'
+    steps:
+      - name: Verify signed APK and publish newer versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=RuForma-Studio.apk
+          api="repos/$GH_REPO"
+          gh api "$api/actions/runs/$RUN_ID" | jq -e --arg src "$SOURCE" '.head_sha==$src and .event=="push" and .head_branch=="app-build-1.0.13" and .path==".github/workflows/build.yml"'
+          gh api "$api/actions/runs/$RUN_ID/jobs" | jq -e '[.jobs[]|select(.conclusion=="success")|.name] | contains(["android","studio-tests","windows"])'
+          gh api "$api/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          id=$(jq -er '[.artifacts[] | select(.name=="RuForma-Studio.apk" and .expired==false)] | if length==1 then .[0].id else error("Expected one signed APK") end' artifacts.json)
+          digest=$(jq -er --argjson id "$id" '.artifacts[] | select(.id==$id) | .digest | split(":")[1]' artifacts.json)
+          gh api "$api/actions/artifacts/$id/zip" > "$apk"
+          echo "$digest  $apk" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs "$apk" > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' cert.txt
+          "$tools/aapt" dump badging "$apk" > info
+          grep "^package: name='app.real.studio' " info
+          for abi in arm64-v8a armeabi-v7a; do unzip -t "$apk" "lib/$abi/libreal.so"; done
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" info)
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" info)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[0-9]+$ ]]
+          tag="v$version"
+          latest=$(gh api "$api/releases/latest" --jq .tag_name)
+          if [[ "$latest" == "$tag" || "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" != "$tag" ]]; then
+            echo "Already at $latest or later"; exit 0
+          fi
+          previous=17
+          if [[ "$latest" != v1.0.9 ]]; then
+            gh release download "$latest" -p "$apk" -D previous
+            "$tools/aapt" dump badging "previous/$apk" > old-info
+            previous=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" old-info)
+            [[ "$previous" =~ ^[0-9]+$ ]]
+          fi
+          (( code > previous ))
+          standalone=RuForma-Studio-Standalone.apk
+          sid=$(jq -er --arg name "$standalone" '[.artifacts[] | select(.name==$name and .expired==false)] | if length==1 then .[0].id else error("Expected one standalone APK") end' artifacts.json)
+          sha=$(jq -er --argjson id "$sid" '.artifacts[] | select(.id==$id) | .digest | split(":")[1]' artifacts.json)
+          gh api "$api/actions/artifacts/$sid/zip" > "$standalone"
+          echo "$sha  $standalone" | sha256sum --check
+          "$tools/apksigner" verify --print-certs "$standalone" > standalone-cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' standalone-cert.txt
+          "$tools/aapt" dump badging "$standalone" > standalone-info
+          grep -F "package: name='app.ruforma.studio' versionCode='$code' versionName='$version'" standalone-info
+          grep -F "launchable-activity: name='app.real.studio.MainActivity'" standalone-info
+          for abi in arm64-v8a armeabi-v7a; do unzip -t "$standalone" "lib/$abi/libreal.so"; done
+          test "$tag" = v1.0.37 && test "$code" = 39
+          notes="Compact black workspace, C++ modeling for MCP, Python recovery, key merging and camera transitions. Use RuForma-Studio-Standalone.apk for a fresh Android installation. The original package uses RuForma-Studio.apk."
+          gh release create "$tag" "$apk" "$standalone" --target "$SOURCE" --title "RuForma Studio $version" --notes "$notes" --latest

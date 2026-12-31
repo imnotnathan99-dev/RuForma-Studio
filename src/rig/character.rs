@@ -84,6 +84,57 @@ fn skeleton(lo: Vec3, hi: Vec3, animal: bool) -> Vec<BoneIn> {
     list
 }
 
+// Match named block-avatar pivots to the imported parts, including scaled avatars.
+fn fit_segments(sc:&Scene,plan:&mut [BoneIn]) {
+    let mut boxes=HashMap::new();
+    for o in &sc.objects {
+        if o.mesh.faces.is_empty(){continue}
+        let m=o.mat();
+        let (a,b)=o.mesh.pos.iter().map(|p|m.transform_point3(*p)).fold((Vec3::MAX,Vec3::MIN),
+            |(a,b),v|(a.min(v),b.max(v)));
+        boxes.insert(o.name.to_ascii_lowercase().replace([' ','_','-'],""),(a,b));
+    }
+    let torso=boxes.get("uppertorso").or_else(||boxes.get("torso"));
+    let Some(&(low,high))=torso else{return};
+    if !boxes.contains_key("head"){return}
+    let center=(low+high)*0.5;
+    let base=boxes.get("lowertorso").map_or(low.z,|b|b.0.z);
+    let mut set=|name:&str,a:Vec3,b:Vec3|{
+        if a.distance(b)>0.0001 {
+            if let Some(j)=plan.iter_mut().find(|j|j.name==name){j.from=a;j.to=b;}
+        }
+    };
+    let z=|v:f32|Vec3::new(center.x,center.y,v);
+    let span=high.z-base;
+    set("Pelvis",z(base),z(base+span*0.24));
+    set("Spine",z(base+span*0.24),z(base+span*0.64));
+    set("Chest",z(base+span*0.64),z(high.z-span*0.06));
+    let (ha,hb)=boxes["head"];
+    let neck=Vec3::new((ha.x+hb.x)*0.5,(ha.y+hb.y)*0.5,ha.z);
+    set("Neck",z(high.z-span*0.06),neck);
+    set("Head",neck,neck+Vec3::Z*(hb.z-ha.z));
+    for side in ["Left","Right"] {
+        let part=|name:&str|boxes.get(&format!("{side}{name}").to_ascii_lowercase()).copied();
+        let top=|(a,b):(Vec3,Vec3)|Vec3::new((a.x+b.x)*0.5,(a.y+b.y)*0.5,b.z);
+        let bottom=|(a,b):(Vec3,Vec3)|Vec3::new((a.x+b.x)*0.5,(a.y+b.y)*0.5,a.z);
+        if let Some(arm)=part("UpperArm").or_else(||part("Arm")){
+            let pivot=Vec3::new(if top(arm).x>center.x{high.x}else{low.x},center.y,high.z-span*0.22);
+            let elbow=part("LowerArm").map_or_else(||top(arm).lerp(bottom(arm),0.52),top);
+            let wrist=part("Hand").map_or_else(||top(arm).lerp(bottom(arm),0.86),top);
+            set(&format!("{side} UpperArm"),pivot,elbow);
+            set(&format!("{side} Forearm"),elbow,wrist);
+            set(&format!("{side} Hand"),wrist,part("Hand").map_or_else(||bottom(arm),bottom));
+        }
+        if let Some(leg)=part("UpperLeg").or_else(||part("Leg")){
+            let knee=part("LowerLeg").map_or_else(||top(leg).lerp(bottom(leg),0.49),top);
+            let ankle=part("Foot").map_or_else(||top(leg).lerp(bottom(leg),0.88),top);
+            set(&format!("{side} Thigh"),top(leg),knee);
+            set(&format!("{side} Shin"),knee,ankle);
+            set(&format!("{side} Foot"),ankle,part("Foot").map_or_else(||bottom(leg),bottom));
+        }
+    }
+}
+
 pub fn prepare(objects:Vec<Object>, label:&str, mode:Mode)->R<Vec<Object>> {
     // Never replace authored animation, rigid hierarchies or skinning.
     if mode==Mode::Keep || objects.iter().any(|o|o.skin.is_some()||o.soft()||o.attach.is_some()||!o.keys.is_empty()){
@@ -102,7 +153,36 @@ pub fn prepare(objects:Vec<Object>, label:&str, mode:Mode)->R<Vec<Object>> {
     if !valid || (mode==Mode::Auto && !plausible){return Ok(sc.objects)}
     let parts:Vec<_>=sc.objects.iter().filter(|o|!o.mesh.faces.is_empty()).map(|o|o.id).collect();
     let root=*parts.iter().max_by_key(|&&id|sc.get(id).unwrap().mesh.pos.len()).unwrap();
-    let plan=skeleton(lo,hi,kind==Mode::Animal);
+    let mut plan=skeleton(lo,hi,kind==Mode::Animal);
+    if kind==Mode::Human {
+        // Sample the outermost vertices to distinguish relaxed, A and T poses.
+        for (side,sign) in [("Left",1.),("Right",-1.)] {
+            let mut hand=Vec3::ZERO;
+            let mut count=0;
+            for o in &sc.objects {
+                let m=o.mat();
+                for v in o.mesh.pos.iter().step_by((o.mesh.pos.len()/12000).max(1)) {
+                    let p=m.transform_point3(*v);
+                    if (p.x-(lo.x+hi.x)*0.5)*sign>size.x*0.447 && (0.3..0.91).contains(&((p.z-lo.z)/size.z)) {
+                        hand+=p; count+=1;
+                    }
+                }
+            }
+            if count>0 {
+                let tip=hand/count as f32;
+                let joint=|n:&str|plan.iter().position(|b|b.name==format!("{side} {n}")).unwrap();
+                let (arm,fore,palm)=(joint("UpperArm"),joint("Forearm"),joint("Hand"));
+                let shoulder=plan[arm].from;
+                if shoulder.distance(tip)<size.z*0.18{continue}
+                let elbow=shoulder.lerp(tip,0.49)+Vec3::Y*size.y*0.04;
+                let wrist=shoulder.lerp(tip,0.86);
+                plan[arm].to=elbow;
+                plan[fore].from=elbow;plan[fore].to=wrist;
+                plan[palm].from=wrist;plan[palm].to=tip;
+            }
+        }
+        if parts.len()>=6 {fit_segments(&sc,&mut plan);}
+    }
     // Rig only this import, never neighboring objects in the current scene.
     let mut temp=Scene{objects:vec![sc.get(root).unwrap().clone()],..Default::default()};
     if let Err(e)=rig(&mut temp,root,&plan) {
@@ -161,6 +241,11 @@ mod tests {
             assert!(s.weights.iter().all(|w|(w.1.iter().sum::<f32>()-1.).abs()<1e-4));
             assert!(s.bones.iter().all(|b|sc.get(b.id).unwrap().bone.is_some()));
         }
+        let hand=sc.objects.iter().find(|o|o.name=="LeftHand").unwrap();
+        let k=hand.skin.as_ref().unwrap();
+        let joint=sc.get(k.bones[k.weights[0].0[0] as usize].id).unwrap();
+        assert_eq!(joint.name,"Left Hand");
+        assert!(joint.pos.distance(hand.pos)<0.4);
         let bytes=crate::io::imo_glb(&sc).unwrap();
         let loaded=crate::io::template_parts(&bytes).unwrap();
         let count=loaded.len();

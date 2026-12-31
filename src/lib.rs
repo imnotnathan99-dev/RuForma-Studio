@@ -106,6 +106,8 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 }
 
 struct App {
+    import_dialog: bool,
+    import_mode: rig::character::Mode,
     health: health::Monitor,
     donations: donate::Panel,
     imo:imo::Link,
@@ -208,7 +210,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -401,11 +403,11 @@ impl App {
             Err(e) => { self.go(Stage::Editor, now); self.ed.now = now; self.ed.err(format!("Couldn't open the project. {e}")); }
         }
     }
-    fn import(&mut self, p: PathBuf, ctx: &Context) {
+    fn import(&mut self, p: PathBuf, ctx: &Context, mode:rig::character::Mode) {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         self.jobs.push((p.file_name().unwrap_or_default().to_string_lossy().into(), rx));
-        std::thread::spawn(move || { let r = std::panic::catch_unwind(|| io::import(&p)).unwrap_or_else(|_| Err("That file is damaged".into())); let _ = tx.send(r); ctx.request_repaint(); });
+        std::thread::spawn(move || { let r = std::panic::catch_unwind(|| io::import(&p).and_then(|objects|rig::character::prepare(objects,p.file_stem().and_then(|s|s.to_str()).unwrap_or(""),mode))).unwrap_or_else(|_| Err("That file is damaged".into())); let _ = tx.send(r); ctx.request_repaint(); });
     }
     fn save(&mut self, ask: bool) -> bool {
         let p = match self.ed.path.clone().filter(|_| !ask) { Some(p) => p, None => { let name = self.ed.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()); match if ask { files::target(name.as_deref().unwrap_or("Untitled"), "real") } else { files::project() } { Some(p) => p, None => return false } } };
@@ -434,7 +436,7 @@ impl App {
             C::New => self.leave(After::Menu, ctx, now),
             C::Open => files::pick(Pick::Open),
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
-            C::Import => files::pick(Pick::Import),
+            C::Import => self.import_dialog=true,
             C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Rbxm, false, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
@@ -1321,12 +1323,22 @@ impl App {
         let title = format!("{}{} - RuForma Studio", if self.ed.dirty { "• " } else { "" }, self.ed.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or("Untitled".into()));
         if ctx.input(|i| i.viewport().title.as_deref() != Some(&title)) && self.stage == Stage::Editor { ctx.send_viewport_cmd(ViewportCommand::Title(title)); }
         if std::mem::take(&mut self.home) { self.leave(After::Menu, ctx, now); }
-        for k in [Pick::Open, Pick::Import] { while let Some(p) = files::take(k) { self.pending.push(p); } }
+        while let Some(p) = files::take(Pick::Open) { self.pending.push(p); }
+        if self.stage!=Stage::Loading {
+            while let Some(p)=files::take(Pick::Import) {
+                if p.extension().is_some_and(|e|e.eq_ignore_ascii_case("real")) {self.pending.push(p);continue;}
+                if self.stage!=Stage::Editor {self.start(Start::Empty,now);}
+                self.import(p,ctx,self.import_mode);
+            }
+        }
         for p in ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>()) { if media::dropped(&p) { media::pinned(p) } else { self.pending.push(p) } }
-        if self.stage != Stage::Loading { for p in std::mem::take(&mut self.pending) { if p.extension().is_some_and(|e| files::SONGS.iter().any(|s| e.eq_ignore_ascii_case(s))) { self.add_song(&p); } else if p.extension().is_some_and(|e| e == "real") { self.leave(After::Open(p), ctx, now); } else { if self.stage != Stage::Editor { self.start(Start::Empty, now); } self.import(p, ctx); } } }
+        if self.stage != Stage::Loading { for p in std::mem::take(&mut self.pending) { if p.extension().is_some_and(|e| files::SONGS.iter().any(|s| e.eq_ignore_ascii_case(s))) { self.add_song(&p); } else if p.extension().is_some_and(|e| e == "real") { self.leave(After::Open(p), ctx, now); } else { if self.stage != Stage::Editor { self.start(Start::Empty, now); } self.import(p, ctx,rig::character::Mode::Auto); } } }
         let mut done = vec![];
         self.jobs.retain(|(n, r)| match r.try_recv() { Ok(x) => { done.push((n.clone(), x)); false } Err(TryRecvError::Empty) => true, Err(_) => false });
-        for (n, r) in done { match r { Ok(o) => { let c = o.len(); self.ed.insert(o, &format!("Import {n}"), None); self.ed.say(format!("Imported {c} object{}", if c == 1 { "" } else { "s" })); } Err(e) => self.ed.err(format!("Couldn't import {n}. {e}")) } }
+        for (n, r) in done { match r { Ok(o) => { let count=o.iter().filter(|x|x.bone.is_none()).count();
+                    let bones=o.iter().filter_map(|x|x.skin.as_ref()).flat_map(|s|s.bones.iter().map(|b|b.id)).collect::<std::collections::HashSet<_>>().len();
+                    self.ed.insert(o,&format!("Import {n}"),None);
+                    self.ed.say(if bones>0 {format!("Imported {count} parts · {bones} bones")}else{format!("Imported {count} parts · no skin")}); } Err(e) => self.ed.err(format!("Couldn't import {n}. {e}")) } }
         while let Some(p) = files::take(Pick::Song) { self.add_song(&p); }
         let full = CentralPanel::default().frame(egui::Frame::new().fill(BG));
         match self.stage {
@@ -1397,6 +1409,24 @@ impl App {
                     ctx.request_repaint();
                 }
             }
+        }
+        if self.import_dialog {
+            use rig::character::Mode as Fit;
+            let mut choice=None;
+            let modal=egui::Modal::new(Id::new("import-rig")).show(ctx,|ui|{
+                let width=(ctx.screen_rect().width()-54.).clamp(170.,340.);
+                ui.set_width(width);
+                ScrollArea::vertical().max_height((ctx.screen_rect().height()-48.).max(105.)).show(ui,|ui|{
+                    ui.heading("Import model");
+                    ui.label("GLB keeps existing bones, weights and motion. For static characters, choose one body per file.");
+                    for (mode,title) in [(Fit::Auto,"Auto · detect named characters"),(Fit::Human,"Humanoid · standing"),(Fit::Animal,"Four legs · facing −Y"),(Fit::Keep,"Keep original · no auto-rig")]{
+                        if ui.add_sized([width,34.],Button::new(title)).clicked(){choice=Some(mode);}
+                    }
+                    if ui.button("Cancel").clicked(){self.import_dialog=false;}
+                });
+            });
+            if modal.should_close(){self.import_dialog=false;}
+            if let Some(mode)=choice {self.import_dialog=false; self.import_mode=mode; files::pick(Pick::Import);}
         }
         self.sounds(ctx, now, toasts);
     }

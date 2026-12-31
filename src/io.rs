@@ -923,8 +923,13 @@ fn imp_rbx(b: &[u8], xml: bool) -> Res<Vec<Object>> {
 pub fn dummy() -> Res<Vec<Object>> {
     let (d, b, i) = gltf::import_slice(include_bytes!("../assets/dummy.glb")).map_err(es)?;
     let mut out = imp_gltf(d, b, i)?;
-    for o in &mut out { o.name = "Dummy".into(); o.credit = "Crash Dummy by robomax (sketchfab.com/robomax), CC BY-NC 4.0".into(); }
-    Ok(out)
+    // The bundled asset has only a static root joint, not limb controls.
+    if out.iter().any(|o|o.skin.is_some()) && out.iter().all(|o|o.keys.is_empty() && o.skin.as_ref().is_none_or(|s|s.bones.len()<=1)) {
+        out.retain(|o|o.bone.is_none());
+        for o in &mut out {o.attach=None; o.skin=None;}
+    }
+    for o in &mut out { if o.bone.is_none(){o.name = "Dummy".into();} o.credit = "Crash Dummy by robomax (sketchfab.com/robomax), CC BY-NC 4.0".into(); }
+    crate::rig::character::prepare(out,"Dummy",crate::rig::character::Mode::Human)
 }
 
 /// Static Three.js BufferGeometry.toJSON data. Never evaluate imported JavaScript.

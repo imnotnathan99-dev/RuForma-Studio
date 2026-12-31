@@ -12,9 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1c093679bb97464d44309af71afd98f041f95b9a
+          ref: 85928b3fc7cd0d3871d4d556f0e5438644e68ed1
           persist-credentials: false
-      - name: Animate a static dog and two imported block avatars
+      - name: Test robot hinges, a flexible chain, animal and avatar motion
         run: |
           sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev
           python3 - <<'PY'
@@ -23,6 +23,33 @@ jobs:
           code="""
               #[test]
               fn inspect_autorig_motion() {
+                  for preset in ["rigid","flexible"] {
+                      use crate::editor::Editor;
+                      use serde_json::json;
+                      let mut ed=Editor::new(Scene::default());
+                      let add=|name:&str,x:f32|json!({"op":"add","shape":"Cube","name":name,"position":[x,0,1]});
+                      crate::agent::run(&mut ed,"build",&json!({"look":false,"steps":[add("Core",0.),add("Elbow",2.),add("Hand",4.),
+                          {"op":"auto_rig","preset":preset,"targets":["Core","Elbow","Hand"]}]})).unwrap();
+                      let idx=if preset=="rigid"{2}else{3};
+                      let joint=ed.scene.objects[0].skin.as_ref().unwrap().bones[idx].id;
+                      ed.scene.get_mut(joint).unwrap().keys=vec![Key::default(),Key{f:60,rot:Quat::from_rotation_z(1.2),..Default::default()}];
+                      let bytes=crate::io::imo_glb(&ed.scene).unwrap();
+                      let mut reload=Scene{objects:crate::io::template_parts(&bytes).unwrap(),..Default::default()};
+                      let pose=crate::anim::posed(&reload,60.,&Default::default());
+                      for o in &mut reload.objects {o.rest=Some(Pose::of(o));pose[&o.id].put(o);}
+                      let mut displaced=0;
+                      for o in reload.objects.iter().filter(|o|o.skin.is_some()) {
+                          let k=o.skin.as_ref().unwrap();
+                          let mats=moves(&reload,o,k).unwrap();
+                          for (v,(ids,w)) in o.mesh.pos.iter().zip(&k.weights) {
+                              let mut q=Vec3::ZERO;
+                              for i in 0..4{q+=mats[ids[i] as usize].transform_point3(*v)*w[i];}
+                              if q.distance(*v)>0.01{displaced+=1;}
+                          }
+                      }
+                      assert!(displaced>0);
+                      println!("{} displaced {} vertices after reload",preset,displaced);
+                  }
                   let (model,id)=dog();
                   let mut raw=model.get(id).unwrap().clone();
                   raw.skin=None;

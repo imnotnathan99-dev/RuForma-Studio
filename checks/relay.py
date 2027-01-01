@@ -2,7 +2,7 @@ import json,secrets,sys,urllib.request,asyncio,websockets
 host='ruforma-mcp.'+sys.argv[1]+'.workers.dev'
 key=secrets.token_hex(20)
 def call():
- r=urllib.request.urlopen(urllib.request.Request('https://'+host+'/mcp/'+key,data=json.dumps(dict(jsonrpc="2.0",id=1,method='tools/call',params=dict(name='get_scene',arguments={}))).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}),timeout=12)
+ r=urllib.request.urlopen(urllib.request.Request('https://'+host+'/mcp/'+key,data=json.dumps(dict(jsonrpc="2.0",id=1,method='tools/call',params=dict(name='get_scene',arguments={}))).encode(),headers={'User-Agent':'RuFormaStudio/1.0.45','Content-Type':'application/json','Accept':'application/json, text/event-stream'}),timeout=12)
  return json.load(r)['result']['content'][0]['text']
 async def test():
  async with websockets.connect('wss://'+host+'/app',additional_headers={'Authorization':'Bearer '+key},open_timeout=8) as w:

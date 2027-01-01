@@ -177,7 +177,7 @@ impl Panels {
         let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o|active.is_none_or(|i|ed.scene.collections[i].2.contains(&o.1.id))).filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
         if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if active.is_some() && q.is_empty() {"This collection is empty."} else if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
         for (i, id, name, vis, lock, prim, mods, fx) in rows {
-            let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }), Sense::click_and_drag());
+            let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }), if phone {Sense::click()} else {Sense::click_and_drag()});
             if !ui.is_rect_visible(r) { continue; }
             let sel = ed.sel.contains(&id);
             let act = ed.sel.last() == Some(&id);
@@ -280,6 +280,10 @@ impl Panels {
 
     fn object(&mut self, ui: &mut Ui, ed: &mut Editor, o: &mut Object, act: &mut Option<C>) -> Option<&'static str> {
         let mut ch = None;
+        if o.lamp.is_none() && o.fx.is_none() && o.bone.is_none(){
+            let mut on=!o.no_collision;
+            if ui.checkbox(&mut on,"Can collide").changed(){o.no_collision=!on;ch=Some("Collision");}
+        }
         head(ui, "Transform");
         if vec3(ui, "Position", &mut o.pos, 0.02, "") { ch = Some("Move"); }
         let mut d = o.rot * (180.0 / std::f32::consts::PI);

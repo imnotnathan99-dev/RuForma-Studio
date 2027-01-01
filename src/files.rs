@@ -44,7 +44,13 @@ mod os {
     pub fn dir(i: usize) -> &'static Path { &DIRS.get().expect("folders are set at startup")[i] }
     pub fn pick(p: Pick) { crate::mobile::ask(match p { Pick::Open => "open", Pick::Import => "import", Pick::Image => "image", Pick::Song => "song", Pick::Reference => "reference" }.into()); }
     /// Written to scratch first; `written` then lets the person choose where it goes.
-    pub fn target(name: &str, ext: &str) -> Option<PathBuf> { Some(dir(2).join(format!("{name}.{ext}"))) }
+    pub fn target(name: &str, ext: &str) -> Option<PathBuf> {
+        let folder=dir(2);
+        let _=std::fs::create_dir_all(folder);
+        let stem:String=name.chars().filter(|c|!c.is_control() && !"/\\:*?<>|".contains(*c)).take(48).collect();
+        let stem=if stem.trim().is_empty(){"Model"}else{stem.trim()};
+        (1..).map(|i|folder.join(if i==1{format!("{stem}.{ext}")}else{format!("{stem}-{i}.{ext}")})).find(|p|!p.exists())
+    }
     pub fn written(p: &Path) { crate::mobile::ask(format!("give:{}", p.display())); }
     /// Projects save straight into the app's own folder, under the first free name.
     pub fn project() -> Option<PathBuf> { (1..).map(|i| dir(1).join(if i == 1 { "Untitled.real".into() } else { format!("Untitled {i}.real") })).find(|p| !p.exists()) }

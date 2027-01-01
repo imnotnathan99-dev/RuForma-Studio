@@ -601,13 +601,18 @@ impl App {
         if !self.sun_open { return; }
         let (mut open, mut sky) = (true, self.ed.scene.sky);
         let r = self.view_rect;
-        Window::new(RichText::new("Lighting").font(bold(16.0))).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(r.right_top() + vec2(-10.0, 10.0)).constrain_to(ctx.screen_rect().shrink(4.0)).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("Lighting").font(bold(16.0))).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(r.right_top() + vec2(-10.0, 10.0)).constrain_to(ctx.screen_rect().shrink(4.0)).vscroll(true).max_height((r.height()-48.).max(125.)).open(&mut open).show(ctx, |ui| {
             ui.set_width(236.0);
             ui.spacing_mut().slider_width = 236.0;
             let h = sky.time.floor();
             ui.horizontal(|ui| { ui.label("Time of day"); ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("{:02}:{:02}", h, ((sky.time - h) * 60.0) as u32)).font(mono(12.0)).color(Color32::WHITE))); });
             ui.add(Slider::new(&mut sky.time, 0.0..=23.99).show_value(false));
-            ui.horizontal(|ui| for (n, t) in [("Morning", 7.5), ("Day", 14.0), ("Sunset", 17.6), ("Night", 22.0)] { ui.spacing_mut().item_spacing.x = 4.0; if ui.small_button(n).clicked() { sky.time = t; } });
+            ui.horizontal_wrapped(|ui| {
+                for (name,time,power) in [("Dawn",6.25,1.3),("Morning",8.,1.4),("Sunset",17.6,1.35),("Night",22.,1.1),
+                    ("Sunny • Soft",9.5,0.95),("Sunny • Noon",12.,2.3),("Sunny • Clear",14.,1.65),("Sunny • Golden",16.95,1.9)] {
+                    if ui.button(name).clicked(){sky.plain=false;sky.time=time;sky.sun=power;}
+                }
+            });
             ui.add_space(4.0);
             ui.label("Sun strength");
             ui.add(Slider::new(&mut sky.sun, 0.0..=3.0).show_value(false));

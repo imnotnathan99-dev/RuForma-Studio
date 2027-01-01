@@ -37,6 +37,8 @@ pub struct Object {
     pub mats: Vec<Material>,
     pub visible: bool,
     pub locked: bool,
+    #[serde(default)]
+    pub no_collision: bool,
     /// Set while the mesh is still an untouched primitive, so it can export as a native Roblox part.
     pub prim: Option<Prim>,
     pub smooth_angle: f32,
@@ -62,7 +64,7 @@ pub struct Object {
 }
 impl Object {
     pub fn new(name: &str, mesh: Mesh) -> Self {
-        Object { id: new_id(), name: name.into(), mesh: Arc::new(mesh), pos: Vec3::ZERO, rot: Vec3::ZERO, scale: Vec3::ONE, mods: vec![], mats: vec![Material::default()], visible: true, locked: false, prim: None, smooth_angle: 60.0, mesh_id: String::new(), credit: String::new(), fx: None, lamp: None, keys: vec![], attach: None, joint: Vec3::ZERO, bone: None, skin: None, rest: None }
+        Object { id: new_id(), name: name.into(), mesh: Arc::new(mesh), pos: Vec3::ZERO, rot: Vec3::ZERO, scale: Vec3::ONE, mods: vec![], mats: vec![Material::default()], visible: true, locked: false, no_collision:false, prim: None, smooth_angle: 60.0, mesh_id: String::new(), credit: String::new(), fx: None, lamp: None, keys: vec![], attach: None, joint: Vec3::ZERO, bone: None, skin: None, rest: None }
     }
     pub fn effect(name: &str, e: crate::vfx::Effect) -> Self { Object { fx: Some(Arc::new(e)), ..Self::new(name, Mesh::default()) } }
     pub fn light(name: &str, l: crate::light::Lamp) -> Self { Object { lamp: Some(l), ..Self::new(name, Mesh::default()) } }

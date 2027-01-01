@@ -407,12 +407,14 @@ vec3 concrete(
 
   vec3 col=base;
   if(isGround){
-    float minor=gridLine(st/2.,0.008)*(1.-smoothstep(14.,65.,distance));
-    float major=gridLine(st/8.,0.004)*(1.-smoothstep(42.,155.,distance));
-    float tile=mod(dot(floor(st/2.),vec2(1.)),2.);
-    float fade=1.-smoothstep(20.,105.,distance);
-    col*=1.+(tile-.5)*.16*fade;
-    col*=1.-max(minor*.31,major*.52);
+    vec2 cell=fract(st)-.5;
+    float radius=length(cell);
+    float aa=max(.008,length(fwidth(st))*.55);
+    float top=1.-smoothstep(.27-aa,.27+aa,radius);
+    float foot=1.-smoothstep(.32-aa,.32+aa,length(cell-vec2(.035,.045)));
+    float bevel=1.-smoothstep(.01,.04+aa,abs(radius-.265));
+    float fade=1.-smoothstep(.05,.27,aa);
+    col*=1.+fade*(.12*top-.34*max(0.,foot-top)-.85*bevel*dot(cell,vec2(.65,.75)));
     col=mix(col,vec3(.46,.50,.56),smoothstep(70.,400.,distance)*.24);
   }
 

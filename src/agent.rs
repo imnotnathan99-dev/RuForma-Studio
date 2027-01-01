@@ -383,6 +383,7 @@ fn record(ed: &mut Editor, a: &Value) -> R<Out> {
     let secs = f("length", if ed.scene.animated() || !ed.scene.shots.is_empty() { clip.clamp(0.3,14400.0) } else { 6.0 }, 0.3, 14400.0)?;
     let orbit = f("orbit", if ed.scene.animated() || !ed.scene.shots.is_empty() || a.get("from").is_some() { 0.0 } else { 360.0 }, -1080.0, 1080.0)?;
     let size = match a["shape"].as_str().unwrap_or("wide") { "wide" => (960, 540), "tall" => (540, 960), "square" => (720, 720), x => return Err(format!("shape can't be \"{x}\"")) };
+    let size=if a["hd"].as_bool()==Some(true) {match size {(960,540)=>(1280,720),(540,960)=>(720,1280),_=>(960,960)}} else {size};
     let mut e = craft::double(ed, Some(from));
     e.fx_t = from as f64;
     let only = match a["object"].as_str() { Some(n) => Some(find(ed, &Some(n.into()))?), None => None };

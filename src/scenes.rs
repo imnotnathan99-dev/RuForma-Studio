@@ -195,6 +195,27 @@ pub fn panel(ctx: &Context, ed: &mut Editor, open: &mut bool, media:&mut crate::
             }
             if ui.button("Play sequence").clicked(){play=true;}
         });
+        ui.horizontal_wrapped(|ui|{
+            for (title,factor,turn) in [("Push in",0.62,0.),("Pull back",1.6,0.),("Orbit 90°",1.,std::f32::consts::FRAC_PI_2),("Hold",1.,0.)]{
+                if ui.button(title).clicked(){
+                    let end=frame.saturating_add(120);
+                    if end>anim::MAX || ed.scene.shots.iter().any(|k|k.frame>frame && k.frame<=end){
+                        ed.err("Choose two free seconds after the playhead");
+                    }else{
+                        let at=ed.cam.target;
+                        let eye=ed.cam.eye();
+                        let next=at+glam::Quat::from_rotation_z(turn)*(eye-at)*factor;
+                        let mut track=ed.scene.shots.clone();
+                        if !track.iter().any(|k|k.frame==frame){track.push(Shot{frame,eye,target:at,fov,cut:false,ease:Curve::Smooth,straight:false,name:format!("Shot {frame}")});}
+                        track.push(Shot{frame:end,eye:next,target:at,fov,cut:false,ease:Curve::Smoother,straight:false,name:title.into()});
+                        match validate(&mut track){
+                            Ok(())=>{ed.push("Camera move");ed.scene.shots=track;ed.scene.clip.length=ed.scene.clip.length.max(end);ed.play=false;ed.seek(end as f32);sample(&mut ed.cam,&ed.scene.shots,ed.at);}
+                            Err(e)=>ed.err(e),
+                        }
+                    }
+                }
+            }
+        });
         ui.label(RichText::new("Move the camera, scrub to a frame, then capture a view. Keys glide between shots. Cuts switch instantly.").color(DIM));
         let total=ed.scene.shots.len();
         for (i,k) in ed.scene.shots.clone().iter().enumerate(){

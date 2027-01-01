@@ -257,12 +257,15 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
             if f.sky.base && t > 0.0 && p.x.abs() < PLATE && p.y.abs() < PLATE {
                 let q = vp * p.extend(1.0);
                 if q.z > -q.w {
-                    let odd = ((p.x / 2.0).floor() + (p.y / 2.0).floor()).rem_euclid(2.0);
-                    // Squares smaller than a pixel blend into one grey.
-                    let k = odd + (0.5 - odd) * step(0.3, 1.0, f.cam.px(p, bh as f32) / d.z.abs().max(1e-3) / 2.0);
-                    let g = Vec3::splat(0.235 + 0.165 * k) * (l.amb(Vec3::Z) + day.sun * day.dir.z.max(0.0) * l.shade(p, Vec3::Z) + l.lamps(p, Vec3::Z));
+                    let cell=p.truncate()-p.truncate().floor()-Vec2::splat(0.5);
+                    let aa=(f.cam.px(p,bh as f32)/d.z.abs().max(1e-3)*0.55).max(0.008);
+                    let top=1.-step(0.27-aa,0.27+aa,cell.length());
+                    let foot=1.-step(0.32-aa,0.32+aa,(cell-Vec2::new(0.035,0.045)).length());
+                    let bevel=1.-step(0.01,0.04+aa,(cell.length()-0.265).abs());
+                    let stud=1.+(1.-step(0.05,0.27,aa))*(0.12*top-0.34*(foot-top).max(0.)-0.85*bevel*cell.dot(Vec2::new(0.65,0.75)));
+                    let g = Vec3::splat(0.29*stud) * (l.amb(Vec3::Z) + day.sun * day.dir.z.max(0.0) * l.shade(p, Vec3::Z) + l.lamps(p, Vec3::Z));
 
-                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z)) } else { g }, q.z / q.w);
+                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z))*stud } else { g }, q.z / q.w);
                 }
             }
             col.push(show(c));

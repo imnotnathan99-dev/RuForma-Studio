@@ -211,7 +211,7 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
         meshes.push(json!({"name":i.o.name,"primitives":prims}));
         let q = i.o.quat();
         let s = i.o.scale * k;
-        nodes.push(json!({"name":i.o.name,"mesh":meshes.len()-1,"translation":up(i.o.pos*k).to_array(),"rotation":[q.x,q.z,-q.y,q.w],"scale":[s.x,s.z,s.y]}));
+        nodes.push(json!({"name":i.o.name,"extras":{"CanCollide":!i.o.no_collision},"mesh":meshes.len()-1,"translation":up(i.o.pos*k).to_array(),"rotation":[q.x,q.z,-q.y,q.w],"scale":[s.x,s.z,s.y]}));
     }
     // Lights shine down their own axis there, but down is not the same axis.
     let aim = |q: Quat| Quat::from_xyzw(q.x, q.z, -q.y, q.w) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
@@ -265,6 +265,7 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
         meshes.push(json!({"name":name,"primitives":[pr]}));
         nodes.push(json!({"name":name,"mesh":meshes.len()-1}));
         let at = nodes.len() - 1;
+        if let Some(extra)=nodes[of].get("extras").cloned(){nodes[at]["extras"]=extra;}
         if let Some(s)=nodes[of].get("skin").cloned(){nodes[at]["skin"]=s;}
         match nodes[of].get_mut("children").and_then(|c| c.as_array_mut()) { Some(c) => c.push(json!(at)), None => nodes[of]["children"] = json!([at]) }
     }
@@ -408,6 +409,7 @@ fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::
         if m.faces.is_empty() { continue; }
         if weights.is_empty(){tidy(&mut m);}
         let mut o = Object::new(n.name().or(me.name()).unwrap_or("Mesh"), m);
+        o.no_collision=n.extras().as_ref().and_then(|x|serde_json::from_str::<serde_json::Value>(x.get()).ok()).and_then(|v|v["CanCollide"].as_bool())==Some(false);
         o.mats = used;
         o.smooth_angle = 45.0;
         o.set_mat(to_z() * w * to_z().inverse());
@@ -843,7 +845,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(
         let id: String = o.mesh_id.chars().filter(|c| c.is_ascii_digit()).collect();
         if !id.is_empty() {
             cnt.parts += 1;
-            tree.add(&o.name, part("MeshPart", &o.name, up(c), r, size, &mt).with_property("MeshId", ContentId::from(format!("rbxassetid://{id}"))).with_property("InitialSize", v3(size)));
+            tree.add(&o.name, part("MeshPart", &o.name, up(c), r, size, &mt).with_property("CanCollide",!o.no_collision).with_property("MeshId", ContentId::from(format!("rbxassetid://{id}"))).with_property("InitialSize", v3(size)));
             continue;
         }
         let plain = o.mods.iter().all(|m| !m.on) && o.scale.min_element() > 0.0;
@@ -857,7 +859,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(
             Some(Prim::CornerWedge) => Some(part("CornerWedgePart", &o.name, up(c), r, size, &mt)),
             _ => None,
         };
-        if let Some(p) = native { cnt.parts += 1; tree.add(&o.name, p); continue; }
+        if let Some(p) = native { cnt.parts += 1; tree.add(&o.name, p.with_property("CanCollide",!o.no_collision)); continue; }
         // Anything else: thin blocks for rectangles, wedge pairs for triangles.
         let mut m = i.m.clone();
         if m.tri_count() > op.max_tris { m = crate::modifiers::decimate(&m, op.max_tris as f32 / m.tri_count() as f32); cnt.reduced += 1; }
@@ -893,7 +895,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(
                 if a.normalize_or_zero().dot(b.normalize_or_zero()).abs() < 1e-3 && (p[0] + a + b).distance(p[2]) < 1e-3 * a.length() {
                     let (x, z) = (a.normalize(), b.normalize());
                     let y = z.cross(x);
-                    g.add_child(part("Part", "Face", (p[0] + p[2]) * 0.5 - n * th * 0.5, glam::Mat3::from_cols(x, y, z), Vec3::new(a.length(), th, b.length()), mt));
+                    g.add_child(part("Part", "Face", (p[0] + p[2]) * 0.5 - n * th * 0.5, glam::Mat3::from_cols(x, y, z), Vec3::new(a.length(), th, b.length()), mt).with_property("CanCollide",!o.no_collision));
                     cnt.parts += 1;
                     continue;
                 }
@@ -911,7 +913,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(
                     let w = s - d;
                     if w.length() < 1e-5 { continue; }
                     let (y, z) = (h.normalize(), -w.normalize());
-                    g.add_child(part("WedgePart", "Face", (a + s) * 0.5 - n * th * 0.5, glam::Mat3::from_cols(y.cross(z), y, z), Vec3::new(th, h.length(), w.length()), mt));
+                    g.add_child(part("WedgePart", "Face", (a + s) * 0.5 - n * th * 0.5, glam::Mat3::from_cols(y.cross(z), y, z), Vec3::new(th, h.length(), w.length()), mt).with_property("CanCollide",!o.no_collision));
                     cnt.parts += 1;
                 }
             }
@@ -943,6 +945,7 @@ fn imp_rbx(b: &[u8], xml: bool) -> Res<Vec<Object>> {
         };
         let q = Quat::from_mat3(&rot);
         let mut o = Object::new(&i.name, build(prim, &prim.defaults()));
+        o.no_collision=matches!(g("CanCollide"),Some(V::Bool(false)));
         o.prim = Some(prim);
         o.scale = Vec3::new(size.x, size.z, size.y) * 0.5;
         o.pos = Vec3::new(cf.position.x, -cf.position.z, cf.position.y);
@@ -1037,6 +1040,22 @@ mod t {
         assert_eq!(obj[0].mesh.faces[0].uv[2],Vec2::Y);
         let bad=String::from_utf8_lossy(bytes).replace("[0,1,2]","[0,1,3]");
         assert!(buffer_geometry(bad.as_bytes(),"Tri").is_err());
+    }
+    #[test]
+    fn studio_collision_round_trip(){
+        let mut sc=scene();
+        sc.objects.truncate(2);
+        sc.objects[0].no_collision=true;
+        let dir=std::env::temp_dir().join(format!("collision-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [Fmt::Glb,Fmt::Rbxm,Fmt::Rbxmx]{
+            let path=dir.join(format!("model.{}",f.ext()));
+            export(&sc,&path,f,&Default::default()).unwrap();
+            let objects=import(&path).unwrap();
+            assert!(objects.iter().any(|o|o.name==sc.objects[0].name && o.no_collision),"{f:?}");
+            assert!(objects.iter().any(|o|o.name==sc.objects[1].name && !o.no_collision),"{f:?}");
+        }
+        let _=std::fs::remove_dir_all(dir);
     }
     #[test]
     fn studio_rbxm_texture(){

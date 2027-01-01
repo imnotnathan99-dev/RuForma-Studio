@@ -190,6 +190,14 @@ public final class MainActivity extends Activity {
                     giving = v;
                     startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(v.endsWith(".mp4") ? "video/mp4" : "application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(v).getName()), GIVE);
                     break;
+                case "pastePanel":
+                    ClipboardManager cm = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                    ClipData data = cm.getPrimaryClip();
+                    CharSequence raw = data!=null && data.getItemCount()>0 ? data.getItemAt(0).getText() : null;
+                    String secret = raw==null ? "" : raw.toString().trim();
+                    if(secret.isEmpty() || secret.length()>128) say("Copy your panel code first.");
+                    else screen.send(() -> Core.panelCode(secret));
+                    break;
                 case "pastePair": pastePairCode(); break;
                 case "pairCode": showPairCode(); break;
                 case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RuForma Studio", v)); break;
@@ -225,10 +233,9 @@ public final class MainActivity extends Activity {
         field.setSingleLine(true);
         field.setSaveEnabled(false);
         if (Build.VERSION.SDK_INT >= 26) field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        field.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setInputType(InputType.TYPE_CLASS_TEXT);
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle("Pair with IMO Studio").setView(field)
                 .setNegativeButton("Cancel", null).setNeutralButton("Paste", null)
@@ -318,6 +325,15 @@ public final class MainActivity extends Activity {
     private void pick(int code, String type, boolean many) {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many).putExtra(Intent.EXTRA_MIME_TYPES, code == SONG ? new String[] {"audio/*", "video/*"} : code == REFERENCE ? new String[] {"image/*", "video/*"} : new String[] {type}), code);
     }
+    private OutputStream destination(Uri uri) throws IOException {
+        OutputStream out;
+        try { out=getContentResolver().openOutputStream(uri,"wt"); }
+        catch (java.io.FileNotFoundException | IllegalArgumentException | UnsupportedOperationException e) {
+            out=getContentResolver().openOutputStream(uri,"w");
+        }
+        if(out==null) throw new IOException("Storage provider unavailable");
+        return out;
+    }
     private void say(String s) { runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show()); }
 
     @Override protected void onActivityResult(int code, int result, Intent d) {
@@ -327,8 +343,8 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 if (code == GIVE) {
-                    if (give == null || d.getData() == null) return;
-                    try (InputStream in = new FileInputStream(give); OutputStream out = getContentResolver().openOutputStream(d.getData(), "wt")) { copy(in, out); }
+                    if (give == null || d.getData() == null) {say("Export interrupted. Choose a folder again."); return;}
+                    try (InputStream in = new FileInputStream(give); OutputStream out = destination(d.getData())) { copy(in, out); }
                     if (!give.endsWith(".mp4")) new File(give).delete();
                     runOnUiThread(()->{
                         if(isFinishing() || isDestroyed()) return;
@@ -343,7 +359,7 @@ public final class MainActivity extends Activity {
                     });
                 } else if (d.getClipData() != null) { for (int i = 0; i < d.getClipData().getItemCount(); i++) take(code, d.getClipData().getItemAt(i).getUri()); }
                 else if (d.getData() != null) take(code, d.getData());
-            } catch (IOException | RuntimeException e) { say("Couldn't use that file"); }
+            } catch (IOException | RuntimeException e) { say(code==GIVE ? "Save failed. Check free space and try Downloads." : "Couldn't use that file"); }
         }).start();
     }
     private void take(int code, Uri u) throws IOException {
@@ -427,7 +443,7 @@ public final class MainActivity extends Activity {
 
         @Override public boolean onCheckIsTextEditor() { return typing; }
         @Override public InputConnection onCreateInputConnection(EditorInfo o) {
-            o.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            o.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
             o.imeOptions = EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
             return new BaseInputConnection(this, false) {
                 private String part = "";

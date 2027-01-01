@@ -17,6 +17,9 @@ pub struct Media {
     pub film_open: bool, pub sounds_open: bool, pub hide_refs: bool,
     /// What is on the graphics chip: one picture for each reference, and which it is.
     tex: HashMap<u64, (u64, TextureHandle)>,
+    start_sec:f32,
+    hd:bool,
+    silent:bool,
     ask: (f32, usize, bool),
     find: String, hits: Vec<clips::Hit>, looking: Option<Receiver<Result<Vec<clips::Hit>, String>>>, trouble: Option<String>,
 }
@@ -161,17 +164,29 @@ impl Media {
             ui.horizontal(|ui| { ui.label("Length"); ui.add(DragValue::new(&mut self.ask.0).speed(0.05).range(0.5..=14400.0).max_decimals(1).suffix(" s")); });
             ui.horizontal_wrapped(|ui|{
                 for (label,t) in [("Scene",ed.scene.clip.length as f32/crate::anim::FPS),("1 min",60.),("10 min",600.),("1 h",3600.),("4 h",14400.)]{
-                    if ui.button(label).clicked(){self.ask.0=t.clamp(0.5,14400.);if label=="Scene"{self.ask.2=false;}}
+                    if ui.button(label).clicked(){self.ask.0=t.clamp(0.5,14400.);if label=="Scene"{self.ask.2=false;self.start_sec=0.;}}
                 }
             });
+            ui.horizontal_wrapped(|ui|{
+                ui.label("Start");
+                ui.add(DragValue::new(&mut self.start_sec).speed(0.05).range(0.0..=14399.5).suffix(" s"));
+                if ui.button("From playhead").clicked(){
+                    self.start_sec=(ed.at/crate::anim::FPS).clamp(0.,14399.5);
+                    self.ask.0=(ed.scene.clip.length as f32/crate::anim::FPS-self.start_sec).max(0.5);
+                    self.ask.2=false;
+                }
+            });
+            self.ask.0=self.ask.0.min(14400.-self.start_sec);
+            ui.checkbox(&mut self.hd,"HD 720p (slower)");
+            ui.checkbox(&mut self.silent,"Mute audio");
             let seconds=self.ask.0 as u32;
             ui.label(format!("{:02}:{:02}:{:02}  ·  MP4  /  30 fps",seconds/3600,seconds/60%60,seconds%60));
             if seconds>=600 {ui.label("Long exports may take hours. Keep the app open and allow several GB of free space.");}
-            if let Some(s) = segments(ui, "film shape", self.ask.1, &[(0, "Wide".into(), "960 x 540"), (1, "Tall".into(), "For phones"), (2, "Square".into(), "720 x 720")], 32.0) { self.ask.1 = s; }
+            if let Some(s) = segments(ui, "film shape", self.ask.1, &[(0, "Wide".into(), "Landscape"), (1, "Tall".into(), "For phones"), (2, "Square".into(), "Square")], 32.0) { self.ask.1 = s; }
             ui.checkbox(&mut self.ask.2, "Circle around the scene");
             ui.add_space(4.0);
             if primary(ui, "Render MP4").clicked() {
-                let a = json!({ "length": self.ask.0, "shape": NAMES[self.ask.1], "orbit": if self.ask.2 { 360 } else { 0 } });
+                let a = json!({ "start":self.start_sec,"sound":!self.silent,"hd":self.hd,"length": self.ask.0, "shape": NAMES[self.ask.1], "orbit": if self.ask.2 { 360 } else { 0 } });
                 match agent::run(ed, "record_video", &a) { Ok(agent::Out::Later(rx)) => self.jobs.push(Job { id: None, rx, at: Instant::now(), film: true }), Err(e) => ed.err(e), _ => {} }
             }
         }));

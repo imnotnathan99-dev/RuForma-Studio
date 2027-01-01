@@ -48,12 +48,18 @@ pub(crate) struct Panel {
 struct Usage { active:u32, rooms:u32, requests:u64, limit:u32 }
 
 impl Panel {
+    #[cfg(target_os="android")]
+    pub(crate) fn paste(&mut self,code:&str){
+        if self.open {self.password=code.trim().to_owned();self.status.clear();}
+    }
     fn draw(&mut self,ui:&mut Ui) {
         ui.separator();
         ui.label("RuForma MCP");
         ui.add(TextEdit::singleline(&mut self.password).password(true).hint_text("Admin password"));
+        #[cfg(target_os="android")]
+        if ui.button("Paste code").clicked(){crate::mobile::ask("pastePanel".into());}
         if ui.add_enabled(self.pending.is_none() && !self.password.is_empty(),Button::new("View usage")).clicked(){
-            let password=std::mem::take(&mut self.password);
+            let password=std::mem::take(&mut self.password).trim().to_owned();
             let (tx,rx)=std::sync::mpsc::channel();
             self.pending=Some(rx);
             self.status="Checking…".into();

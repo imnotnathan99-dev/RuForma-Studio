@@ -1,0 +1,149 @@
+name: Sign and release 1.0.48
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release-48
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify exact transfer against private build
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.0.47
+          gh api "$api/releases/506566488" > draft.json
+          jq -e '.draft and .tag_name=="staging-48"' draft.json
+          if [[ $(jq '.assets|length' draft.json) == 0 ]]; then
+            echo "::notice::Awaiting the transfer ZIP in the staging draft."
+            exit 0
+          fi
+          id=$(jq -er '.assets | if length==1 and .[0].state=="uploaded" and .[0].name=="RuForma-48-transfer.zip" then .[0].id else error("Check the draft attachment") end' draft.json)
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > transfer.zip
+          echo '9339d1a23ca7db41b5faf16a747a3f06139d84c2d71257a3a1b4260e62af1b53  transfer.zip' | sha256sum -c -
+          mkdir input dist
+          unzip -j transfer.zip RuForma-Studio.apk RuForma-Studio-Standalone.apk RuForma-Studio.ipa RuForma-Studio-Windows-x64.zip -d input
+          mv input/*.zip input/*.ipa dist/
+          unzip -tq dist/RuForma-Studio-Windows-x64.zip
+          unzip -tq dist/RuForma-Studio.ipa
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null
+          fi
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            package=app.real.studio
+            if [[ "$apk" == *-Standalone.apk ]]; then package=app.ruforma.studio; fi
+            "$tools/aapt" dump badging "input/$apk" > current
+            grep -F "package: name='$package' versionCode='50' versionName='1.0.48'" current
+            grep -F "launchable-activity: name='app.real.studio.MainActivity'" current
+            for abi in arm64-v8a armeabi-v7a; do unzip -t "input/$apk" "lib/$abi/libreal.so"; done
+            gh release download v1.0.47 -p "$apk" -D previous
+            "$tools/aapt" dump badging "previous/$apk" > old
+            grep -F "package: name='$package' versionCode='49' versionName='1.0.47'" old
+            "$tools/apksigner" verify --print-certs "previous/$apk" > cert
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' cert
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Sign both verified packages
+        if: steps.input.outputs.verified == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ruforma --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out "dist/$apk" "input/$apk"
+            "$tools/apksigner" verify --print-certs "dist/$apk" > signed
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' signed
+            "$tools/zipalign" -c 4 "dist/$apk"
+            "$tools/aapt" dump badging "dist/$apk" > final
+            "$tools/aapt" dump badging "previous/$apk" > prev
+            diff -u <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' prev) <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' final)
+            test "$(head -1 prev | cut -d' ' -f2)" = "$(head -1 final | cut -d' ' -f2)"
+            grep -F "versionCode='50' versionName='1.0.48'" final
+          done
+      - name: Check built-in MCP connection before publication
+        if: steps.input.outputs.verified == 'true'
+        run: |
+          python3 - <<'PY'
+          import json,secrets,base64,urllib.request as u,ssl,socket,struct
+          host='ruforma-mcp.imo-ruforma.workers.dev'
+          room=secrets.token_hex(20)
+          hdr={'User-Agent':'RuFormaStudio/1.0.48'}
+          def get(path,data=None,h={}):
+              q=u.Request('https://'+host+path,data=data,headers={**hdr,**h})
+              with u.urlopen(q,timeout=15) as r: return json.load(r)
+          print(get('/health'))
+          print('presence',get('/presence',b'',{'X-Session':secrets.token_hex(16)})['active'])
+          s=ssl.create_default_context().wrap_socket(socket.create_connection((host,443),10),server_hostname=host)
+          k=base64.b64encode(secrets.token_bytes(16)).decode()
+          s.sendall(('GET /app HTTP/1.1\r\nHost: '+host+'\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nUser-Agent: RuFormaStudio/1.0.48\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: '+k+'\r\nAuthorization: Bearer '+room+'\r\n\r\n').encode())
+          f=s.makefile('rb')
+          status=f.readline()
+          print('app',status)
+          assert b' 101 ' in status
+          while f.readline() not in (b'\r\n',b''):pass
+          def read():
+              a,b=f.read(2)
+              n=b&127
+              if n==126:n=int.from_bytes(f.read(2),'big')
+              if n==127:n=int.from_bytes(f.read(8),'big')
+              assert n<10000
+              return f.read(n)
+          def send(b):
+              mask=secrets.token_bytes(4)
+              assert len(b)<126
+              s.sendall(bytes([129,128+len(b)])+mask+bytes(v^mask[i%4] for i,v in enumerate(b)))
+          send(b'ping')
+          assert read()==b'pong'
+          def rpc(method,params):
+              return get('/mcp/'+room,json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode(),{'Content-Type':'application/json'})['result']
+          print('init',rpc('initialize',{'clientInfo':{'name':'Release check','version':'1'}})['serverInfo']['title'])
+          assert json.loads(read())['tool']=='connect'
+          tools=[t['name'] for t in rpc('tools/list',{})['tools']]
+          assert 'script' in tools
+          print('tools',len(tools))
+          from concurrent.futures import ThreadPoolExecutor
+          with ThreadPoolExecutor(1) as pool:
+              result=pool.submit(rpc,'tools/call',{'name':'script','arguments':{'code':'print(1);'}})
+              call=json.loads(read())
+              assert call['tool']=='script'
+              send(json.dumps(dict(id=call['id'],ok=True,text='roundtrip-48')).encode())
+              assert 'roundtrip-48' in str(result.result())
+          print('MCP bidirectional roundtrip passed')
+          s.close()
+          PY
+      - name: Publish verified binaries only
+        if: steps.input.outputs.verified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.47
+          cd dist
+          sha256sum *.apk *.ipa *.zip > SHA256SUMS.txt
+          cat > ../notes <<'EOF'
+          ## RuForma Studio 1.0.48
+
+          - Open Assets to make transparent sprites or ask your connected AI to draw pixel art and save it in the project. Apply images to models and particle effects.
+          - Use the AI Script tool in Auto mode. For example, `step(#{op:"image", name:"Blue spark", preset:"Star", color:"#55CCFF"});` adds a sprite to Assets.
+          - Choose Forma, Compact or Ribbon in Settings. Adjust UI scale and switch the timeline artwork on or off.
+          - Explore the classic Forma sky and baseplate, move camera and sound markers, and trim and fade imported audio in your movie.
+
+          Back up your projects and install over your current edition. For new Android installs, choose **RuForma-Studio-Standalone.apk**. Original package users should choose **RuForma-Studio.apk**. The iOS developer build requires Apple signing and provisioning.
+          EOF
+          gh release create v1.0.48 *.apk *.ipa *.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title "RuForma Studio 1.0.48" --notes-file ../notes --latest

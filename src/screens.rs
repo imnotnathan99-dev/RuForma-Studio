@@ -121,7 +121,7 @@ impl Starters {
 pub fn menu(
     ui: &mut Ui,
     tex: TextureId,
-    _t: f32,
+    t: f32,
     recent: &[String],
     cards: &mut Starters,
     _rd: &Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>,
@@ -203,18 +203,29 @@ pub fn menu(
         ),
         r.max - Vec2::splat(margin),
     );
-    p.rect_filled(card, 16., Color32::from_black_alpha(239));
-    p.rect_stroke(
-        card,
-        16.,
-        Stroke::new(1., Color32::from_white_alpha(49)),
-        StrokeKind::Inside,
-    );
+    let alpha = (t / 0.38).clamp(0., 1.);
+    if alpha < 1. { ui.ctx().request_repaint(); }
+    // Fade from the artwork into the controls. Keep the text on the opaque side.
+    let mut shade = egui::Mesh::default();
+    let edge = if vertical { card.top() } else { card.left() };
+    let depth = if vertical { 72. } else { 124. };
+    for (at, opacity) in [(edge-depth,0.), (edge-depth*0.45,78.), (edge,218.),
+                           (if vertical { r.bottom() } else { r.right() },248.)] {
+        let tint = Color32::from_black_alpha((opacity*alpha) as u8);
+        shade.colored_vertex(if vertical {pos2(r.left(),at)} else {pos2(at,r.top())},tint);
+        shade.colored_vertex(if vertical {pos2(r.right(),at)} else {pos2(at,r.bottom())},tint);
+    }
+    for i in [0,2,4] {
+        shade.add_triangle(i,i+1,i+2);
+        shade.add_triangle(i+1,i+3,i+2);
+    }
+    p.add(Shape::mesh(shade));
     let short = card.height() < 410.;
     let pad = if short { 12. } else { 19. };
     let inner = card.shrink(pad);
     ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
         ui.set_clip_rect(inner);
+        ui.set_opacity(alpha);
         ui.spacing_mut().item_spacing = vec2(6., if short { 5. } else { 9. });
         ui.horizontal(|ui| {
             let d = if short { 33. } else { 46. };
@@ -234,6 +245,7 @@ pub fn menu(
                 );
             });
         });
+        ui.hyperlink_to(RichText::new("Join IMO on Discord ↗").font(font(12.)).color(Color32::from_rgb(168,181,255)), "https://discord.gg/RjJZKQFVKd");
         ui.separator();
         ScrollArea::vertical()
             .id_salt("project hub")
@@ -334,7 +346,7 @@ pub fn menu(
                         "IMO Studio",
                         "https://github.com/imnotnathan99-dev/IMO-Studio",
                     );
-                    ui.hyperlink_to("Discord", "https://discord.gg/RjJZKQFVKd");
+
                     if ui.button("Quit").clicked() {
                         out = Some(MenuAct::Quit)
                     }

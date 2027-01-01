@@ -143,6 +143,19 @@ impl Panels {
         if let Some(i)=active{
             if ui.text_edit_singleline(&mut ed.scene.collections[i].0).changed(){ed.dirty=true;}
             ui.horizontal_wrapped(|ui|{
+                let members:std::collections::HashSet<_>=ed.scene.collections[i].2.iter().copied().collect();
+                let show=!ed.scene.objects.iter().any(|o|members.contains(&o.id)&&o.visible);
+                if !members.is_empty() && ui.small_button(if show {"Show all"}else{"Hide all"}).clicked(){
+                    ed.push("Collection visibility");
+                    for obj in &mut ed.scene.objects {
+                        if members.contains(&obj.id){obj.visible=show;}
+                    }
+                }
+                if !ed.sel.is_empty() && ui.small_button("Move here").on_hover_text("Remove selected objects from other collections and move them here").clicked(){
+                    ed.push("Move to collection");
+                    for (_,_,ids) in &mut ed.scene.collections {ids.retain(|id|!ed.sel.contains(id));}
+                    ed.scene.collections[i].2.extend_from_slice(&ed.sel);
+                }
                 if ui.small_button("Add selection").clicked(){
                     ed.push("Store parts");
                     let members=&mut ed.scene.collections[i].2;
@@ -162,7 +175,7 @@ impl Panels {
         }
         self.collection=active;
         let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o|active.is_none_or(|i|ed.scene.collections[i].2.contains(&o.1.id))).filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
-        if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
+        if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if active.is_some() && q.is_empty() {"This collection is empty."} else if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
         for (i, id, name, vis, lock, prim, mods, fx) in rows {
             let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }), Sense::click_and_drag());
             if !ui.is_rect_visible(r) { continue; }

@@ -58,19 +58,19 @@ impl Guests {
             let working=now<g.work_until;
             let clock=now as f32;
             if now>=g.next && !g.tour.is_empty() {g.goal=g.tour.pop_front();g.next=now+0.82;}
-            let focus=g.goal.map_or(cam.target,|c|c.target).with_z(0.);
+            let focus=g.goal.map_or(cam.target,|c|c.target);
             let angle=i as f32*2.4+if working {0.} else {(clock*0.65).sin()*0.92};
-            let goal=focus+Vec3::new(angle.cos(),angle.sin(),0.)*size*(if working {1.65}else{3.2}+i as f32*0.6);
+            let altitude=focus.z.max(0.)+size*(2.3+0.28*(clock*2.1+i as f32).sin());
+            let goal=focus.with_z(altitude)+Vec3::new(angle.cos(),angle.sin(),0.)*size*(if working {1.65}else{3.2}+i as f32*0.6);
             let pos=g.position.get_or_insert(goal+Vec3::Y*size*1.2);
             let delta=goal-*pos;
             let step=delta.clamp_length_max(size*dt.clamp(0.,0.1)*4.);
             *pos+=step;
             g.gait+=step.length()/size*4.;
             let stride=(step.length()/size*28.).min(1.)*g.gait.sin();
-            let dir=if delta.length()>size*0.18{delta}else{focus-*pos};
+            let dir=(if delta.length()>size*0.18{delta}else{focus-*pos}).with_z(0.);
             g.facing=dir.normalize_or(Vec3::Y);
-            let jump=if working {((5.-(g.work_until-now)) as f32/0.72).clamp(0.,1.)}else{0.};
-            let center=*pos+Vec3::Z*size*(0.83+0.09*stride.abs()+8.*jump*(1.-jump));
+            let center=*pos;
             let px=cam.px(center,r.height().max(1.));
             g.label=None;
             if px<=0. || cam.eye().distance(center)<size {continue;}
@@ -94,8 +94,8 @@ impl Guests {
                 (Vec3::ZERO,Vec3::ONE,color,0.22,id),
                 (Vec3::Y*0.51,Vec3::new(0.81,0.07,0.43),[0.03,0.03,0.05,1.],0.,id),
                 (Vec3::Y*0.56,Vec3::new(0.43,0.04,0.12),[1.;4],1.5,id),
-                (Vec3::new(-0.26,stride*0.29,-0.66+stride.max(0.)*0.18),Vec3::new(0.32,0.49,0.34),dark,0.,id),
-                (Vec3::new(0.26,-stride*0.29,-0.66+(-stride).max(0.)*0.18),Vec3::new(0.32,0.49,0.34),dark,0.,id),
+                (Vec3::new(-0.26,-0.19,-0.66),Vec3::new(0.32,0.49,0.34),dark,0.,id),
+                (Vec3::new(0.26,-0.19,-0.66),Vec3::new(0.32,0.49,0.34),dark,0.,id),
                 (Vec3::new(-0.64,-stride*0.22,-0.11),Vec3::new(0.24,0.29,0.53),color,0.,Quat::from_rotation_x(-stride*0.5)),
                 (hand+arm*Vec3::Z*0.18,Vec3::new(0.25,0.28,0.59),color,0.,arm),
                 (hand+bar*0.27,Vec3::new(0.12,0.12,0.96),[0.56,0.26,0.08,1.],0.,hammer),

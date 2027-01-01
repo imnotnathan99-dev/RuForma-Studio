@@ -6,7 +6,7 @@ import { GUIDES } from "./guides";
 import { DurableObject } from "cloudflare:workers";
 import { INSTRUCTIONS, TOOLS } from "./tools";
 
-interface Env { PRESENCE: DurableObjectNamespace<Presence>; CONFIG_KEY:string; ROOMS: DurableObjectNamespace<Room> }
+interface Env { PANEL_PASSWORD?:string; PRESENCE: DurableObjectNamespace<Presence>; CONFIG_KEY:string; ROOMS: DurableObjectNamespace<Room> }
 type Reply = { ok: boolean; text: string; image?: string };
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: any };
 
@@ -26,6 +26,11 @@ export default {
     // Pasting this code into the dashboard leaves out its storage, and nothing works without it.
     if (!env.ROOMS) return new Response("This Worker is missing its ROOMS binding. Deploy it from the GitHub repository, which adds it for you. The steps are in mcp/README.md.\n", { status: 500 });
     if (path === "/health") return Response.json({service:"RuForma MCP",version:1});
+    if (path === "/admin/usage" && req.method === "POST") {
+      const length=Number(req.headers.get("Content-Length") ?? Infinity);
+      if (!(length>0 && length<=128)) return new Response(null,{status:413});
+      return env.PRESENCE.get(env.PRESENCE.idFromName("active")).fetch(req);
+    }
     if (path === "/presence" && req.method === "POST") {
       if (!/^[a-f0-9]{32}$/.test(req.headers.get("X-Session") || "")) return new Response(null,{status:400});
       return env.PRESENCE.get(env.PRESENCE.idFromName("active")).fetch(req);
@@ -60,6 +65,10 @@ export class Room extends DurableObject<Env> {
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
     const body = await req.text();
     if (body.length > MAX_BODY) return new Response("Too large\n", { status: 413 });
+    if (this.env.PRESENCE) {
+      const counter=this.env.PRESENCE.get(this.env.PRESENCE.idFromName("active"));
+      this.ctx.waitUntil(counter.fetch("https://internal/record",{method:"POST",headers:{"X-Room":this.ctx.id.toString()}}).catch(()=>{}));
+    }
     const from = caller(req);
     let msg: Rpc | Rpc[];
     try { msg = JSON.parse(body); } catch { return Response.json(fail(null, -32700, "Invalid JSON"), { status: 400 }); }
@@ -177,6 +186,31 @@ function caller(req: Request): string {
 const fail = (id: Rpc["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
 export class Presence extends DurableObject<Env> {
+  private rooms = new Map<string,number>();
+  private attempts = new Map<string,number>();
+  private resetAt = 0;
+  private async usage(req:Request,now:number) {
+    const route = new URL(req.url).pathname;
+    const day = Math.floor(now/86400000);
+    if (route === "/record") {
+      const room=req.headers.get("X-Room")!;
+      if (this.rooms.size<10000 || this.rooms.has(room)) this.rooms.set(room, now+300000);
+      this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily (id INTEGER PRIMARY KEY, day INTEGER, hits INTEGER)");
+      this.ctx.storage.sql.exec("INSERT INTO daily VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN day=excluded.day THEN hits+1 ELSE 1 END,day=excluded.day",day);
+      return new Response(null,{status:204});
+    }
+    if(now>=this.resetAt){ this.attempts.clear(); this.resetAt=now+60000; }
+    const ip=req.headers.get("CF-Connecting-IP")||"unknown";
+    const tries=this.attempts.get(ip)||0;
+    if(tries>=5 || this.attempts.size>=2000) return new Response(null,{status:429});
+    this.attempts.set(ip,tries+1);
+    if(!this.env.PANEL_PASSWORD || this.env.PANEL_PASSWORD!==await req.text())return new Response(null,{status:403});
+    this.attempts.delete(ip);
+    for(const [id,until] of this.rooms)if(until<=now)this.rooms.delete(id);
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily (id INTEGER PRIMARY KEY, day INTEGER, hits INTEGER)");
+    const requests=this.ctx.storage.sql.exec("SELECT hits FROM daily WHERE day=?",day).toArray()[0]?.hits??0;
+    return Response.json({active:this.sessions.size,rooms:this.rooms.size,requests,limit:this.limit},{headers:{"Cache-Control":"no-store"}});
+  }
   sessions = new Map<string, number>();
   refresh = 0;
   limit = 100;
@@ -188,6 +222,7 @@ export class Presence extends DurableObject<Env> {
       this.ctx.waitUntil(this.config());
     }
     for (const [id,until] of this.sessions) if (until<=now) this.sessions.delete(id);
+    if (new URL(req.url).pathname!=="/presence") return this.usage(req,now);
     const id=req.headers.get("X-Session")!;
     if (!this.sessions.has(id) && this.sessions.size>=10000) return new Response(null,{status:429});
     this.sessions.set(id,now+155000);

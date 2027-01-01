@@ -66,20 +66,26 @@ fn fit_roblox(items: &mut [Item], limit: usize) -> Res<usize> {
     Ok(reduced)
 }
 
-/// Returns a short human summary.
+/// Expand a selection to include meshes sharing the selected joints.
+pub(crate) fn rig_members(s:&Scene,ids:&[u64])->Vec<u64>{
+        let mut input:std::collections::HashSet<_>=ids.iter().copied().collect();
+        let mut joints:std::collections::HashSet<u64>=ids.iter().copied().collect();
+        for o in &s.objects {
+            if input.contains(&o.id) {if let Some(k)=&o.skin {joints.extend(k.bones.iter().map(|b|b.id));}}
+        }
+        let mut all=ids.to_vec();
+        for o in &s.objects {
+            if o.skin.as_ref().is_some_and(|k|k.bones.iter().any(|b|joints.contains(&b.id))) && input.insert(o.id){all.push(o.id);}
+        }
+        all
+}
+
 pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
     let s = &s.resting();
     if f == Fmt::Luau { std::fs::write(path, crate::drive::luau(s)?).map_err(es)?; return Ok("the car's Roblox code".into()); }
     let selected;
     let op=if let Some(ids)=&op.only {
-        let mut joints:std::collections::HashSet<u64>=ids.iter().copied().collect();
-        for o in &s.objects {
-            if ids.contains(&o.id) {if let Some(k)=&o.skin {joints.extend(k.bones.iter().map(|b|b.id));}}
-        }
-        let mut all=ids.clone();
-        for o in &s.objects {
-            if o.skin.as_ref().is_some_and(|k|k.bones.iter().any(|b|joints.contains(&b.id))) && !all.contains(&o.id){all.push(o.id);}
-        }
+        let all=rig_members(s,ids);
         selected=ExportOpts{only:Some(all),scale:op.scale,max_tris:op.max_tris};
         &selected
     }else{op};

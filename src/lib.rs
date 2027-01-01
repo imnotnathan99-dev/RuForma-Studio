@@ -149,7 +149,8 @@ struct App {
     add_at: Option<egui::Pos2>,
     presses: std::collections::VecDeque<(egui::Modifiers, Key)>,
     uv: bool,
-    export: Option<(io::Fmt, bool, f32, u32)>,
+    admin: about::Panel,
+    export: Option<(io::Fmt, u8, f32, u32)>,
     ask: Option<After>,
     quit_ok: bool,
     pending: Vec<PathBuf>,
@@ -212,7 +213,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { work:Default::default(),rig_dialog:false, import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { work:Default::default(),rig_dialog:false, import_dialog:false, import_mode:Default::default(), imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, admin: Default::default(), export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -441,7 +442,7 @@ impl App {
             C::Import => self.import_dialog=true,
             C::AutoRig => self.rig_dialog=true,
             C::Showcase => self.start_orbit(), C::CodePad=>self.work.code=true,C::LayoutPick=>self.work.choose=true,
-            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Glb, false, 1.0, 20000))),
+            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Glb, 0, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
             C::AddMenu => self.add_at = Some(ctx.pointer_hover_pos().unwrap_or(ctx.screen_rect().center())),
@@ -896,7 +897,9 @@ impl App {
         }
         if let Some((mut f, mut only, mut k, mut tris)) = self.export.take() {
             let (mut open, mut go) = (true, false);
-            let any = !self.ed.sel.is_empty();
+            let mut ids=None;
+            let mut preview=None;
+            let collection=self.panels.collection.and_then(|i|self.ed.scene.collections.get(i));
             win("Download model").vscroll(true).open(&mut open).show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width() - 40.0).min(430.0));
                 ui.add_space(4.0);
@@ -904,16 +907,45 @@ impl App {
                 ui.add_space(4.0);
                 ui.add(Label::new(RichText::new(f.about()).color(DIM)).wrap());
                 ui.add_space(6.0);
-                let count: usize = self.ed.scene.objects.iter().filter(|o| if only && any {self.ed.sel.contains(&o.id)} else {o.visible}).map(|o| o.mesh.tri_count()).sum();
-                ui.label(format!("{count} triangles before modifiers"));
-                ui.add_enabled(any, Checkbox::new(&mut only, "Selected objects only"));
+                if f!=io::Fmt::Luau {
+                    ui.horizontal_wrapped(|ui|{
+                        ui.selectable_value(&mut only,0,"Visible");
+                        ui.selectable_value(&mut only,1,"Selection");
+                        if let Some((name,_,_))=collection {
+                            ui.selectable_value(&mut only,2,format!("Collection · {name}"));
+                        }
+                    });
+                    ids=match only {
+                        0=>None,
+                        1=>Some(self.ed.sel.clone()),
+                        _=>Some(collection.map(|c|c.2.clone()).unwrap_or_default()),
+                    };
+                    preview=ids.clone();
+                    if let Some(list)=preview.as_mut(){
+                        let original=list.len();
+                        *list=io::rig_members(&self.ed.scene,list);
+                        if list.len()>original {ui.label("Includes linked rig meshes to preserve skinning.");}
+                    }
+                }
+                let chosen=preview.as_ref().map(|v|v.iter().copied().collect::<std::collections::HashSet<_>>());
+                let (mut total,mut count,mut skinned)=(0usize,0usize,false);
+                for o in &self.ed.scene.objects {
+                    if chosen.as_ref().map_or(o.visible,|v|v.contains(&o.id)){
+                        total+=1;
+                        count+=o.mesh.tri_count();
+                        skinned|=o.skin.is_some();
+                    }
+                }
+                if f!=io::Fmt::Luau {
+                    ui.label(format!("{total} objects · {count} triangles before modifiers"));
+                    if total==0 {ui.label("No objects in this scope. Choose another export source.");return;}
+                }else{skinned=false;}
                 ui.horizontal(|ui| { ui.label("Scale"); ui.add(DragValue::new(&mut k).speed(0.01).range(0.0001..=10000.0)); });
                 if matches!(f, io::Fmt::Rbxm | io::Fmt::Rbxmx) {
                     ui.horizontal(|ui| { ui.label("Total source triangles"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
                     ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose FBX for rigs or GLB for textured meshes.").color(DIM)).wrap());
                 }
                 ui.add_space(8.0);
-                let skinned=self.ed.scene.objects.iter().any(|o|o.skin.is_some() && (if only && any{self.ed.sel.contains(&o.id)}else{o.visible}));
                 if skinned && !matches!(f,io::Fmt::Glb|io::Fmt::Fbx) {
                     ui.label("This format drops skin weights and bones. Roblox parts can turn into loose wedges.");
                     if primary(ui,"Switch to rigged FBX").clicked(){f=io::Fmt::Fbx;}
@@ -927,7 +959,7 @@ impl App {
                 if let Some(p) = files::target(&name, f.ext()) {
                     if self.download.is_none() {
                         let scene=self.ed.scene.clone();
-                        let opts=io::ExportOpts{only:(only&&any).then(||self.ed.sel.clone()),scale:k,max_tris:tris as usize};
+                        let opts=io::ExportOpts{only:ids,scale:k,max_tris:tris as usize};
                         let (tx,rx)=channel();
                         let wake=ctx.clone();
                         self.export=None;

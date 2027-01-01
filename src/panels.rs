@@ -177,7 +177,10 @@ impl Panels {
         let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o|active.is_none_or(|i|ed.scene.collections[i].2.contains(&o.1.id))).filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
         if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if active.is_some() && q.is_empty() {"This collection is empty."} else if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
         for (i, id, name, vis, lock, prim, mods, fx) in rows {
-            let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }), Sense::click_and_drag());
+            let (r, s) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 40.0 } else { 28.0 }),
+                if crate::MOBILE {Sense::click()} else {Sense::click_and_drag()});
+            // Keep swipes on the row available to the parent ScrollArea.
+            // Touch reordering starts on the leading object icon only.
             if !ui.is_rect_visible(r) { continue; }
             let sel = ed.sel.contains(&id);
             let act = ed.sel.last() == Some(&id);
@@ -200,8 +203,12 @@ impl Panels {
             let (v, l) = (side(16.0, if vis { ph::EYE } else { ph::EYE_SLASH }, !vis, "Show or hide"), side(41.0, if lock { ph::LOCK_SIMPLE } else { ph::LOCK_SIMPLE_OPEN }, lock, "Lock or unlock"));
             if v { ed.push("Visibility"); ed.scene.get_mut(id).unwrap().visible = !vis; } else if l { ed.push("Lock"); ed.scene.get_mut(id).unwrap().locked = !lock; } else if s.double_clicked() { self.rename = Some((id, name)); } else if s.clicked() { ed.select(id, ui.input(|i| i.modifiers.command || i.modifiers.shift)); }
             // Drag to reorder
-            if s.drag_started() { self.drag_from = Some(i); }
-            if let Some(f) = self.drag_from { if hov && f != i { ui.painter().line_segment([r.left_top(), r.right_top()], Stroke::new(2.0, Color32::WHITE)); if ui.input(|i| i.pointer.any_released()) && q.is_empty() { ed.push("Reorder"); let o = ed.scene.objects.remove(f); ed.scene.objects.insert(i.min(ed.scene.objects.len()), o); self.drag_from = None; break; } } }
+            let start = if crate::MOBILE {
+                let grip=Rect::from_min_size(r.min,vec2(30.,r.height()));
+                ui.interact(grip,ui.id().with(("object drag",id)),Sense::drag()).drag_started()
+            } else {s.drag_started()};
+            if start { self.drag_from = Some(i); }
+            if let Some(f) = self.drag_from { if hov && f != i { ui.painter().line_segment([r.left_top(), r.right_top()], Stroke::new(2.0, Color32::WHITE)); if ui.input(|i| i.pointer.any_released()) && q.is_empty() && f < ed.scene.objects.len() { ed.push("Reorder"); let o = ed.scene.objects.remove(f); ed.scene.objects.insert(i.min(ed.scene.objects.len()), o); self.drag_from = None; break; } } }
         }
         if ui.input(|i| i.pointer.any_released()) { self.drag_from = None; }
     }

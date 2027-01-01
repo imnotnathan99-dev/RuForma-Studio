@@ -3,29 +3,29 @@
 <p align="center"><strong>Build animated models on Android and Windows. Export rigs and animation as FBX or GLB.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.45/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.45/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.44 developer IPA · Signing required" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.46 developer IPA · Signing required" width="230"></a>
 </p>
 
-<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.45/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
+<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.45">Release notes</a> &nbsp; · &nbsp;
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.45/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.46">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
   <a href="#pair-the-editors">Pair the editors</a> &nbsp; · &nbsp;
   <a href="#connect-an-ai">Connect an AI</a> &nbsp; · &nbsp;
   <a href="docs/DONATE.md">Donate</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**New in 1.0.45** · The project menu fades into the artwork and includes a small Discord invite. AI builders hover above the workspace. In Explorer, move objects between collections and hide or show a group. In Download model, check the object and triangle counts for visible objects, a selection or the active collection. Choose GLB or FBX for rigs.
+**New in 1.0.46** · Lighting presets, a studded baseplate, camera moves, HD video and collision settings.
 
-**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.45/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
+**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Download the 1.0.44 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.44/SHA256SUMS-iOS.txt). Apple signing and provisioning are required. Check [the latest release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest) for newer developer IPAs.
+**iPhone and iPad** · [Download the 1.0.46 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.46/SHA256SUMS.txt). Apple signing and provisioning are required. Check [the latest release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest) for newer developer IPAs.
 
 ## Export a rig as FBX
 
@@ -143,7 +143,7 @@ Keep the built-in IMO server selected during normal use. If it goes offline, ope
 
 Switching stops pending builds and clears approvals. Copy the newly generated private link into your AI client and approve the connection in RuForma. Keep private links out of screenshots and reports.
 
-[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.45/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.45) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
+[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.46/mcp) · [GPL source for 1.0.46](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.46) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
 
 ## Support RuForma Studio
 
@@ -151,6 +151,10 @@ Scroll down to **Donate** on Home or open **More → Workspace → Donate** and 
 
 [How donations work](docs/DONATE.md) · [Open KiPay checkout](https://api.kipay.biz.id/pay/qpg_pub_FEyxlND6S9qE_OUKuUDnWAzjoNwi0cfI) · [Get IMO Studio](https://github.com/imnotnathan99-dev/IMO-Studio)
 
+## Source for earlier releases
+
+For a GPL release, open [Releases](https://github.com/imnotnathan99-dev/RuForma-Studio/releases), select your installed version and download its source archive under **Assets**.
+
 ## Credits
 
-[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.45/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.45/assets/SOUNDS.md)
+[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.46/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.46/assets/SOUNDS.md)

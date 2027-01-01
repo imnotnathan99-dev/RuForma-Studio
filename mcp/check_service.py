@@ -17,3 +17,14 @@ for method in ["initialize","tools/list"]:
     result=request(room,body,{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})["result"]
     if method=="tools/list": print(len(result["tools"]), "MCP tools available")
     else: print(result["serverInfo"]["title"])
+
+# A randomly generated invalid password must never return usage statistics.
+try:
+    urllib.request.urlopen(urllib.request.Request(
+        host + "/admin/usage", data=secrets.token_hex(24).encode(),
+        headers={"Content-Type": "text/plain"}), timeout=15)
+except urllib.error.HTTPError as exc:
+    assert exc.code in (403, 429), exc.code
+    print("Usage endpoint rejects unauthenticated requests")
+else:
+    raise AssertionError("Admin usage was publicly readable")

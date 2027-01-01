@@ -1,0 +1,19 @@
+name: Prepare private 1.0.48 staging draft
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/stage-48.yml"]
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare unpublished transfer area
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.47
+          gh release create staging-48 --draft --target "$GITHUB_SHA" --title "Private transfer for 1.0.48 — DO NOT PUBLISH" --notes "Attach RuForma-48-transfer.zip here and choose Save draft. Contains unsigned packages. Leave this draft unpublished. The signing workflow will create a separate verified release."

@@ -1,0 +1,30 @@
+name: Check Android release certificate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/check-android-key.yml"]
+permissions: {}
+jobs:
+  certificate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify official signing setup before compiling
+        env:
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
+        run: |
+          set -eo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASS" ]]; then
+            echo "::error::Official signing is unavailable. Configure both RUFORMA_KEYSTORE_B64 and RUFORMA_KEYSTORE_PASS in this repository."
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          fingerprint=$(keytool -exportcert -alias ruforma -keystore "$key" -storetype PKCS12 -storepass:env KEYSTORE_PASS | sha256sum | cut -d' ' -f1)
+          [[ "$fingerprint" == "c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16" ]] || { echo "::error::Certificate differs from 1.0.46"; exit 1; }

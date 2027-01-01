@@ -1,0 +1,96 @@
+name: Sign and release 1.0.47
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/release-47.yml"]
+permissions:
+  contents: write
+concurrency: release-47
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify exact transfer against private build
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.0.46
+          gh api "$api/releases/506351482" > draft.json
+          jq -e '.draft and .tag_name=="staging-47"' draft.json
+          if [[ $(jq '.assets|length' draft.json) == 0 ]]; then
+            echo "::notice::Awaiting the transfer ZIP in the staging draft."
+            exit 0
+          fi
+          id=$(jq -er '.assets | if length==1 and .[0].state=="uploaded" and .[0].name=="RuForma-47-transfer.zip" then .[0].id else error("Check the draft attachment") end' draft.json)
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > transfer.zip
+          echo 'c93aec845b48e7990e6a049154a624ad44165dae28be69e8e180d4f82ec5269d  transfer.zip' | sha256sum -c -
+          mkdir input dist
+          unzip -j transfer.zip RuForma-Studio.apk RuForma-Studio-Standalone.apk RuForma-Studio.ipa RuForma-Studio-Windows-x64.zip -d input
+          mv input/*.zip input/*.ipa dist/
+          unzip -tq dist/RuForma-Studio-Windows-x64.zip
+          unzip -tq dist/RuForma-Studio.ipa
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null
+          fi
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            package=app.real.studio
+            if [[ "$apk" == *-Standalone.apk ]]; then package=app.ruforma.studio; fi
+            "$tools/aapt" dump badging "input/$apk" > current
+            grep -F "package: name='$package' versionCode='49' versionName='1.0.47'" current
+            grep -F "launchable-activity: name='app.real.studio.MainActivity'" current
+            for abi in arm64-v8a armeabi-v7a; do unzip -t "input/$apk" "lib/$abi/libreal.so"; done
+            gh release download v1.0.46 -p "$apk" -D previous
+            "$tools/aapt" dump badging "previous/$apk" > old
+            grep -F "package: name='$package' versionCode='48' versionName='1.0.46'" old
+            "$tools/apksigner" verify --print-certs "previous/$apk" > cert
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' cert
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Sign both verified packages
+        if: steps.input.outputs.verified == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ruforma --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out "dist/$apk" "input/$apk"
+            "$tools/apksigner" verify --print-certs "dist/$apk" > signed
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' signed
+            "$tools/zipalign" -c 4 "dist/$apk"
+          done
+      - name: Publish verified binaries only
+        if: steps.input.outputs.verified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.46
+          cd dist
+          sha256sum *.apk *.ipa *.zip > SHA256SUMS.txt
+          cat > ../notes <<'EOF'
+          ## RuForma Studio 1.0.47
+
+          - Build with arrays, alignment, equal spacing, ground placement and six material finishes.
+          - Stagger animation keys, repeat sequences and match the final pose to the first.
+          - Switch between Layers and Details in the compact layout.
+          - Reduce idle MCP traffic with less frequent check-ins and slower retries. Online counts may temporarily underreport connected users.
+
+          Back up your projects and install over your current edition. For new Android installs, choose **RuForma-Studio-Standalone.apk**. Original package users should choose **RuForma-Studio.apk**. The iOS developer build requires Apple signing and provisioning.
+          EOF
+          gh release create v1.0.47 *.apk *.ipa *.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title "RuForma Studio 1.0.47" --notes-file ../notes --latest

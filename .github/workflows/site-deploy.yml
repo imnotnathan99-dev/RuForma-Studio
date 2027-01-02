@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['site/**']
+    paths: ['site/**', '.github/workflows/site-deploy.yml']
 permissions:
   contents: read
   pages: write
@@ -40,10 +40,12 @@ jobs:
       - name: Package only the public site
         run: |
           mkdir -p public/img
-          cp site/index.html site/donate.html site/studio.css public/
+          cp site/index.html site/donate.html site/studio.css site/source.json public/
           cp site/img/logo.png site/img/icon.png site/img/dawn.webp public/img/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
+      - name: Allow Pages artifact metadata to propagate
+        run: sleep 15
       - uses: actions/deploy-pages@v4
         id: publish

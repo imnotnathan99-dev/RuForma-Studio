@@ -30,6 +30,26 @@ The script removes zero-area faces while keeping vertices separate. Meshes with 
 
 Tested with Blender 4.3.2 on a skinned one-second rotation. The 30 fps GLB contained 31 samples including both endpoints.
 
-## License
+## Build portable models and motion
 
-The bridge script is licensed under [GPL-3.0-or-later](LICENSE). Blender is installed separately. This folder contains no Blender distribution or editor source.
+This folder includes the official Blender 4.3.2 mesh and animation utilities. The generator runs in Blender, builds four original shapes using bevel and subdivision modifiers, checks edge connectivity with mesh_utils, then uses anim_utils.bake_action to sample four original motions. It writes plain data for editors that cannot run Blender. No network connection or cloud processing is needed.
+
+Use a checkout of this folder with its upstream directory intact. Run from this directory with a fresh output filename.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P generate.py -- assets.json
+```
+
+* **meshes** contains visor, pauldron, horn and crystal. Each entry has Z-up vertices and zero-based polygon indices in faces.
+* **clips** contains hover, leap, recoil and pulse. Each key holds time in seconds, move, turn in degrees, scale and linear interpolation. The sampling interval is 1/30 second.
+
+The generator targets Blender 4.3.x and was tested on 4.3.2. Later versions have different action APIs. For desktop integration set RUFORMA_BLENDER to the executable and RUFORMA_BLENDER_BRIDGE to the absolute path to your trusted copy of blender_bridge.py. The converter and generator run separately.
+
+## Source and licenses
+
+Unmodified Blender Authors files from the [official v4.3.2 mirror](https://github.com/blender/blender/tree/v4.3.2/scripts/modules/bpy_extras) are provided under [GPL-2.0-or-later](upstream/COPYING).
+
+* [mesh_utils.py](upstream/mesh_utils.py) — [original](https://github.com/blender/blender/blob/v4.3.2/scripts/modules/bpy_extras/mesh_utils.py)
+* [anim_utils.py](upstream/anim_utils.py) — [original](https://github.com/blender/blender/blob/v4.3.2/scripts/modules/bpy_extras/anim_utils.py)
+
+The generator and bridge scripts are [GPL-3.0-or-later](LICENSE). This is an independent project. Install Blender separately.

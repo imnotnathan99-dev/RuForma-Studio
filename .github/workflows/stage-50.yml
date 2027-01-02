@@ -1,0 +1,17 @@
+name: Prepare private staging draft for mobile 50
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-50.yml']
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.49
+          gh release create staging-50 --draft --target "$GITHUB_SHA" --title 'Private 1.0.50 transfer — do not publish' --notes 'Unsigned builds for verification only. Attach RuForma-50-transfer.zip and save draft.'

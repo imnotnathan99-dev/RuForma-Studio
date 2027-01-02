@@ -1,0 +1,87 @@
+name: Sign 1.0.49 mobile testing draft
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release-49
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify exact transfer against private build
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.0.48
+          gh api "$api/releases/507208337" > draft.json
+          jq -e '.draft and .tag_name=="staging-49"' draft.json
+          if [[ $(jq '.assets|length' draft.json) == 0 ]]; then
+            echo "::notice::Awaiting the transfer ZIP in the staging draft."
+            exit 1
+          fi
+          id=$(jq -er '.assets | if length==1 and .[0].state=="uploaded" and .[0].name=="RuForma-49-transfer.zip" then .[0].id else error("Check the draft attachment") end' draft.json)
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > transfer.zip
+          echo '96880fa1b7666be8a50a9af0538a3cd93dd74a41e0854174b83e967dd2c5a024  transfer.zip' | sha256sum -c -
+          mkdir input dist
+          unzip -j transfer.zip RuForma-Studio.apk RuForma-Studio-Standalone.apk RuForma-Studio.ipa -d input
+          mv input/*.ipa dist/
+          unzip -tq dist/RuForma-Studio.ipa
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null
+          fi
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            package=app.real.studio
+            if [[ "$apk" == *-Standalone.apk ]]; then package=app.ruforma.studio; fi
+            "$tools/aapt" dump badging "input/$apk" > current
+            grep -F "package: name='$package' versionCode='51' versionName='1.0.49'" current
+            grep -F "launchable-activity: name='app.real.studio.MainActivity'" current
+            for abi in arm64-v8a armeabi-v7a; do unzip -t "input/$apk" "lib/$abi/libreal.so"; done
+            gh release download v1.0.48 -p "$apk" -D previous
+            "$tools/aapt" dump badging "previous/$apk" > old
+            grep -F "package: name='$package' versionCode='50' versionName='1.0.48'" old
+            "$tools/apksigner" verify --print-certs "previous/$apk" > cert
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' cert
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Sign both verified packages
+        if: steps.input.outputs.verified == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ruforma --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out "dist/$apk" "input/$apk"
+            "$tools/apksigner" verify --print-certs "dist/$apk" > signed
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' signed
+            "$tools/zipalign" -c 4 "dist/$apk"
+            "$tools/aapt" dump badging "dist/$apk" > final
+            "$tools/aapt" dump badging "previous/$apk" > prev
+            diff -u <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' prev) <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' final)
+            test "$(head -1 prev | cut -d' ' -f2)" = "$(head -1 final | cut -d' ' -f2)"
+            grep -F "versionCode='51' versionName='1.0.49'" final
+          done
+      - name: Keep the signed builds in a separate unpublished draft
+        if: steps.input.outputs.verified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.48
+          cd dist
+          sha256sum *.apk *.ipa > SHA256SUMS.txt
+          gh release create mobile-test-49 --draft --target "$GITHUB_SHA" --title "1.0.49 signed mobile tests — DO NOT PUBLISH" --notes "Test updates on both Android editions and provision the IPA before testing on iOS. This private draft does not replace the public release." *.apk *.ipa SHA256SUMS.txt

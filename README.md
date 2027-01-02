@@ -3,29 +3,33 @@
 <p align="center"><strong>Build animated models on Android and Windows. Export rigs and animation as FBX or GLB.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS 1.0.47 developer IPA · Signing required" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.ipa"><img src="docs/brand/ios.svg" alt="Download the iOS developer IPA · Signing required" width="230"></a>
 </p>
 
-<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
+<p align="center"><a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">All downloads</a> &nbsp; · &nbsp; <a href="https://github.com/imnotnathan99-dev/IMO-Studio">IMO Studio ↗</a></p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.47">Release notes</a> &nbsp; · &nbsp;
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
   <a href="#pair-the-editors">Pair the editors</a> &nbsp; · &nbsp;
   <a href="#connect-an-ai">Connect an AI</a> &nbsp; · &nbsp;
   <a href="docs/DONATE.md">Donate</a> &nbsp; · &nbsp;
-  <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
+  <a href="https://discord.gg/sctV55rXT">Discord</a>
 </p>
 
-**New in 1.0.47** · Build arrays, align and space parts, apply six finishes, stagger keyframes and repeat animation sequences.
+**New in 1.0.48** · Create image assets for VFX, import audio, move camera and sound markers, and switch between Forma, Compact and Ribbon.
 
-**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
+**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 
 **Windows** users can extract the ZIP and run `RuForma-Studio.exe`.
 
-**iPhone and iPad** · [Download the 1.0.47 developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/RuForma-Studio.ipa) · [Checksum](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.47/SHA256SUMS.txt). Apple signing and provisioning are required. Check [the latest release](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest) for newer developer IPAs.
+**iPhone and iPad · iOS 14+** · [Download the developer IPA](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.ipa) · [Checksums](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/SHA256SUMS.txt)
+
+For update notices, add this source in AltStore Classic and install RuForma Studio from it. Apple signing and provisioning are required. Back up your projects before switching installers.
+
+`https://raw.githubusercontent.com/imnotnathan99-dev/RuForma-Studio/main/site/source.json`
 
 ## Export a rig as FBX
 

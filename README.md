@@ -19,7 +19,7 @@
   <a href="https://discord.gg/sctV55rXT">Discord</a>
 </p>
 
-**Mobile 1.0.49** · Flow animation, Smart Bones, audio mixes and opt-in showcases. Windows remains on 1.0.48.
+**Mobile 1.0.50** · Motion Studio, synced steps, character imports and cel shading. Windows remains on 1.0.48.
 
 **Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 

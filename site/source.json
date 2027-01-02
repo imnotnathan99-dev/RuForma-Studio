@@ -15,6 +15,15 @@
       "appPermissions": {},
       "versions": [
         {
+          "version": "1.0.50",
+          "buildVersion": "52",
+          "date": "2027-01-02T12:28:38Z",
+          "downloadURL": "https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.50/RuForma-Studio.ipa",
+          "size": 35211609,
+          "minOSVersion": "14.0",
+          "sha256": "079220f72fc7fda6817f60eefc26efdaaefb95f3c96383de12550f0bd91f6a30"
+        },
+        {
           "version": "1.0.49",
           "buildVersion": "51",
           "date": "2027-01-02T07:50:17Z",

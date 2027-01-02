@@ -1,0 +1,30 @@
+{
+  "name": "RuForma Studio",
+  "identifier": "dev.imnotnathan99.ruforma",
+  "sourceURL": "https://raw.githubusercontent.com/imnotnathan99-dev/RuForma-Studio/main/site/source.json",
+  "iconURL": "https://raw.githubusercontent.com/imnotnathan99-dev/RuForma-Studio/main/site/img/icon.png",
+  "website": "https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest",
+  "apps": [
+    {
+      "name": "RuForma Studio",
+      "bundleIdentifier": "app.real.studio",
+      "developerName": "IMO Productions",
+      "localizedDescription": "Model, rig and animate on iPhone and iPad. Create image assets, add particle effects and time camera moves to imported sound.",
+      "iconURL": "https://raw.githubusercontent.com/imnotnathan99-dev/RuForma-Studio/main/site/img/icon.png",
+      "tintColor": "#528DF5",
+      "appPermissions": {},
+      "versions": [
+        {
+          "version": "1.0.48",
+          "buildVersion": "50",
+          "date": "2027-01-01T21:21:58Z",
+          "downloadURL": "https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.48/RuForma-Studio.ipa",
+          "size": 35226796,
+          "minOSVersion": "14.0",
+          "sha256": "e88f9058e969367ddc03ea19a96092d73cb6953f25d3905f6d50ef9de001937a"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

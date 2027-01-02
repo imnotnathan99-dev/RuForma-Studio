@@ -1,0 +1,207 @@
+name: Publish verified RuForma mobile 1.0.50
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sign-50.yml']
+permissions:
+  contents: write
+concurrency: release-50
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check staging status
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(date -u +%Y)" != 2027 ]]; then exit 0; fi
+          api="repos/$GH_REPO"
+          live=$(gh api "$api/releases/latest" --jq .tag_name)
+          if [[ "$live" == v1.0.50 ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then echo "refresh=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          if [[ "$live" != v1.0.49 ]]; then exit 0; fi
+          gh api "$api/releases/507581791" > draft.json
+          jq -e '.draft and .tag_name=="staging-50"' draft.json >/dev/null
+          if ! jq -e 'any(.assets[]; .state=="uploaded")' draft.json >/dev/null; then
+            echo "Waiting for RuForma-50-transfer.zip" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Verify exact transfer against private build
+        if: steps.gate.outputs.ready == 'true'
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.0.49
+          gh api "$api/releases/507581791" > draft.json
+          jq -e '.draft and .tag_name=="staging-50"' draft.json
+          if [[ $(jq '.assets|length' draft.json) == 0 ]]; then
+            echo "::notice::Awaiting the transfer ZIP in the staging draft."
+            exit 1
+          fi
+          id=$(jq -er '.assets | if length==1 and .[0].state=="uploaded" and .[0].name=="RuForma-50-transfer.zip" then .[0].id else error("Check the draft attachment") end' draft.json)
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > transfer.zip
+          echo '2d4f1c8eefbc9170e668db9162dd961f1502fe2e957c1f33ae157046fff66555  transfer.zip' | sha256sum -c -
+          mkdir input dist
+          unzip -j transfer.zip RuForma-Studio.apk RuForma-Studio-Standalone.apk RuForma-Studio.ipa -d input
+          mv input/*.ipa dist/
+          unzip -tq dist/RuForma-Studio.ipa
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null
+          fi
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            package=app.real.studio
+            if [[ "$apk" == *-Standalone.apk ]]; then package=app.ruforma.studio; fi
+            "$tools/aapt" dump badging "input/$apk" > current
+            grep -F "package: name='$package' versionCode='52' versionName='1.0.50'" current
+            grep -F "launchable-activity: name='app.real.studio.MainActivity'" current
+            for abi in arm64-v8a armeabi-v7a; do unzip -t "input/$apk" "lib/$abi/libreal.so"; done
+            gh release download v1.0.49 -p "$apk" -D previous
+            "$tools/aapt" dump badging "previous/$apk" > old
+            grep -F "package: name='$package' versionCode='51' versionName='1.0.49'" old
+            "$tools/apksigner" verify --print-certs "previous/$apk" > cert
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' cert
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Sign both verified packages
+        if: steps.input.outputs.verified == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in RuForma-Studio.apk RuForma-Studio-Standalone.apk; do
+            "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ruforma --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out "dist/$apk" "input/$apk"
+            "$tools/apksigner" verify --print-certs "dist/$apk" > signed
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' signed
+            "$tools/zipalign" -c 4 "dist/$apk"
+            "$tools/aapt" dump badging "dist/$apk" > final
+            "$tools/aapt" dump badging "previous/$apk" > prev
+            diff -u <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' prev) <(grep -E '^(sdkVersion|targetSdkVersion|uses-feature:)' final)
+            test "$(head -1 prev | cut -d' ' -f2)" = "$(head -1 final | cut -d' ' -f2)"
+            grep -F "versionCode='52' versionName='1.0.50'" final
+          done
+      - name: Check built-in MCP connection before publication
+        if: steps.input.outputs.verified == 'true'
+        run: |
+          python3 - <<'PY'
+          import json,secrets,base64,urllib.request as u,ssl,socket,struct
+          host='ruforma-mcp.imo-ruforma.workers.dev'
+          room=secrets.token_hex(20)
+          hdr={'User-Agent':'RuFormaStudio/1.0.50'}
+          def get(path,data=None,h={}):
+              q=u.Request('https://'+host+path,data=data,headers={**hdr,**h})
+              with u.urlopen(q,timeout=15) as r: return json.load(r)
+          print(get('/health'))
+          print('presence',get('/presence',b'',{'X-Session':secrets.token_hex(16)})['active'])
+          s=ssl.create_default_context().wrap_socket(socket.create_connection((host,443),10),server_hostname=host)
+          k=base64.b64encode(secrets.token_bytes(16)).decode()
+          s.sendall(('GET /app HTTP/1.1\r\nHost: '+host+'\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nUser-Agent: RuFormaStudio/1.0.50\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: '+k+'\r\nAuthorization: Bearer '+room+'\r\n\r\n').encode())
+          f=s.makefile('rb')
+          status=f.readline()
+          print('app',status)
+          assert b' 101 ' in status
+          while f.readline() not in (b'\r\n',b''):pass
+          def read():
+              a,b=f.read(2)
+              n=b&127
+              if n==126:n=int.from_bytes(f.read(2),'big')
+              if n==127:n=int.from_bytes(f.read(8),'big')
+              assert n<10000
+              return f.read(n)
+          def send(b):
+              mask=secrets.token_bytes(4)
+              assert len(b)<126
+              s.sendall(bytes([129,128+len(b)])+mask+bytes(v^mask[i%4] for i,v in enumerate(b)))
+          send(b'ping')
+          assert read()==b'pong'
+          def rpc(method,params):
+              return get('/mcp/'+room,json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode(),{'Content-Type':'application/json'})['result']
+          print('init',rpc('initialize',{'clientInfo':{'name':'Release check','version':'1'}})['serverInfo']['title'])
+          assert json.loads(read())['tool']=='connect'
+          tools=[t['name'] for t in rpc('tools/list',{})['tools']]
+          assert 'script' in tools
+          print('tools',len(tools))
+          from concurrent.futures import ThreadPoolExecutor
+          with ThreadPoolExecutor(1) as pool:
+              result=pool.submit(rpc,'tools/call',{'name':'script','arguments':{'code':'print(1);'}})
+              call=json.loads(read())
+              assert call['tool']=='script'
+              send(json.dumps(dict(id=call['id'],ok=True,text='roundtrip-50')).encode())
+              assert 'roundtrip-50' in str(result.result())
+          print('MCP bidirectional roundtrip passed')
+          s.close()
+          PY
+      - name: Publish verified mobile packages with the unchanged Windows download
+        if: steps.input.outputs.verified == 'true'
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          gh release download v1.0.49 -p RuForma-Studio-Windows-x64.zip
+          echo '5e781137effed5bb8e1d116635aad1efb4166bf392e4fa9af663cbe179fabaf6  RuForma-Studio-Windows-x64.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('RuForma-Studio.ipa') as z:
+              p=plistlib.loads(z.read('Payload/RuForma.app/Info.plist'))
+              assert (p['CFBundleIdentifier'],p['CFBundleShortVersionString'],str(p['CFBundleVersion']))==('app.real.studio','1.0.50','52')
+              assert set(p['UIDeviceFamily'])=={1,2}
+          PY
+          sha256sum *.apk *.ipa *.zip > SHA256SUMS.txt
+          cat > ../notes <<'EOF'
+          ## RuForma Studio 1.0.50 for Android and iOS
+
+          - Open Settings → Motion Studio to add a humanoid and chain actions with synced steps. AI scripts can also create actors, sequences and sound effects.
+          - Import R6 and R15 character parts from RBXM or RBXMX files. Remote mesh assets may display as boxes.
+          - Try anime cel shading, volumetric clouds and lens flare in Lighting and sky.
+          - Explore the new home artwork and colorful ribbon. Switch to Simple in Settings.
+
+          Back up projects first. Install over the same Android edition. New users can choose Standalone. The developer IPA needs Apple signing and provisioning. Windows remains at 1.0.48. Keep a separate copy for older versions before using Flow.
+          EOF
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.49
+          gh release create v1.0.50 *.apk *.ipa *.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title "RuForma Studio 1.0.50 · Android and iOS" --notes-file ../notes --latest
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.refresh == 'true' || steps.publish.outcome == 'success'
+        with:
+          ref: main
+      - name: Verify public IPA, refresh download metadata
+        if: steps.gate.outputs.refresh == 'true' || steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/latest" > release.json
+          jq -e '.tag_name=="v1.0.50"' release.json >/dev/null
+          gh release download v1.0.50 -p RuForma-Studio.ipa -p SHA256SUMS.txt
+          python3 site/verify_ipa.py
+          sed -i 's/1\.0\.49/1.0.50/g' site/index.html
+          sed -i '/^\*\*Mobile 1\.0\.49/c\**Mobile 1.0.50** · Motion Studio, synced steps, character imports and cel shading. Windows remains on 1.0.48.' README.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add site/index.html site/source.json README.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh 1.0.50 mobile links and verified AltStore feed'
+            git push origin HEAD:main
+          fi
+          echo "Verified 1.0.50 public feed"

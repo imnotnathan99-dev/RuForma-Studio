@@ -1,18 +1,45 @@
-name: Sign 1.0.49 mobile testing draft
+name: Publish verified RuForma mobile 1.0.49
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sign-49.yml']
+  schedule:
+    - cron: '8,23,38,53 * 2-8 1 *'
 permissions:
   contents: write
 concurrency: release-49
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || startsWith(github.event.schedule, '8,'))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Check staging status
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(date -u +%Y)" != 2027 ]]; then exit 0; fi
+          api="repos/$GH_REPO"
+          live=$(gh api "$api/releases/latest" --jq .tag_name)
+          if [[ "$live" == v1.0.49 ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then echo "refresh=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          if [[ "$live" != v1.0.48 ]]; then exit 0; fi
+          gh api "$api/releases/507208337" > draft.json
+          jq -e '.draft and .tag_name=="staging-49"' draft.json >/dev/null
+          if ! jq -e 'any(.assets[]; .state=="uploaded")' draft.json >/dev/null; then
+            echo "Waiting for RuForma-49-transfer.zip" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Verify exact transfer against private build
+        if: steps.gate.outputs.ready == 'true'
         id: input
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,13 +102,108 @@ jobs:
             test "$(head -1 prev | cut -d' ' -f2)" = "$(head -1 final | cut -d' ' -f2)"
             grep -F "versionCode='51' versionName='1.0.49'" final
           done
-      - name: Keep the signed builds in a separate unpublished draft
+      - name: Check built-in MCP connection before publication
         if: steps.input.outputs.verified == 'true'
+        run: |
+          python3 - <<'PY'
+          import json,secrets,base64,urllib.request as u,ssl,socket,struct
+          host='ruforma-mcp.imo-ruforma.workers.dev'
+          room=secrets.token_hex(20)
+          hdr={'User-Agent':'RuFormaStudio/1.0.49'}
+          def get(path,data=None,h={}):
+              q=u.Request('https://'+host+path,data=data,headers={**hdr,**h})
+              with u.urlopen(q,timeout=15) as r: return json.load(r)
+          print(get('/health'))
+          print('presence',get('/presence',b'',{'X-Session':secrets.token_hex(16)})['active'])
+          s=ssl.create_default_context().wrap_socket(socket.create_connection((host,443),10),server_hostname=host)
+          k=base64.b64encode(secrets.token_bytes(16)).decode()
+          s.sendall(('GET /app HTTP/1.1\r\nHost: '+host+'\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nUser-Agent: RuFormaStudio/1.0.49\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: '+k+'\r\nAuthorization: Bearer '+room+'\r\n\r\n').encode())
+          f=s.makefile('rb')
+          status=f.readline()
+          print('app',status)
+          assert b' 101 ' in status
+          while f.readline() not in (b'\r\n',b''):pass
+          def read():
+              a,b=f.read(2)
+              n=b&127
+              if n==126:n=int.from_bytes(f.read(2),'big')
+              if n==127:n=int.from_bytes(f.read(8),'big')
+              assert n<10000
+              return f.read(n)
+          def send(b):
+              mask=secrets.token_bytes(4)
+              assert len(b)<126
+              s.sendall(bytes([129,128+len(b)])+mask+bytes(v^mask[i%4] for i,v in enumerate(b)))
+          send(b'ping')
+          assert read()==b'pong'
+          def rpc(method,params):
+              return get('/mcp/'+room,json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode(),{'Content-Type':'application/json'})['result']
+          print('init',rpc('initialize',{'clientInfo':{'name':'Release check','version':'1'}})['serverInfo']['title'])
+          assert json.loads(read())['tool']=='connect'
+          tools=[t['name'] for t in rpc('tools/list',{})['tools']]
+          assert 'script' in tools
+          print('tools',len(tools))
+          from concurrent.futures import ThreadPoolExecutor
+          with ThreadPoolExecutor(1) as pool:
+              result=pool.submit(rpc,'tools/call',{'name':'script','arguments':{'code':'print(1);'}})
+              call=json.loads(read())
+              assert call['tool']=='script'
+              send(json.dumps(dict(id=call['id'],ok=True,text='roundtrip-49')).encode())
+              assert 'roundtrip-49' in str(result.result())
+          print('MCP bidirectional roundtrip passed')
+          s.close()
+          PY
+      - name: Publish verified mobile packages with the unchanged Windows download
+        if: steps.input.outputs.verified == 'true'
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.48
           cd dist
-          sha256sum *.apk *.ipa > SHA256SUMS.txt
-          gh release create mobile-test-49 --draft --target "$GITHUB_SHA" --title "1.0.49 signed mobile tests — DO NOT PUBLISH" --notes "Test updates on both Android editions and provision the IPA before testing on iOS. This private draft does not replace the public release." *.apk *.ipa SHA256SUMS.txt
+          gh release download v1.0.48 -p RuForma-Studio-Windows-x64.zip
+          echo '5e781137effed5bb8e1d116635aad1efb4166bf392e4fa9af663cbe179fabaf6  RuForma-Studio-Windows-x64.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('RuForma-Studio.ipa') as z:
+              p=plistlib.loads(z.read('Payload/RuForma.app/Info.plist'))
+              assert (p['CFBundleIdentifier'],p['CFBundleShortVersionString'],str(p['CFBundleVersion']))==('app.real.studio','1.0.49','51')
+              assert set(p['UIDeviceFamily'])=={1,2}
+          PY
+          sha256sum *.apk *.ipa *.zip > SHA256SUMS.txt
+          cat > ../notes <<'EOF'
+          ## RuForma Studio 1.0.49 for Android and iOS
+
+          - Choose Black, High contrast, Studio dark or Midnight. Find the online count in Settings.
+          - Use Flow to smooth poses and Smart Bones to fit a chain of joints. Paste and AI merge checks protect occupied frames.
+          - Import audio at the start or playhead, export a stereo WAV mix up to 60 seconds, or save animated bone nodes as GLB without meshes.
+          - Apply collision presets to selected meshes. Share a showcase copy only when you choose.
+
+          Back up projects first. Install over the same Android edition. New users can choose Standalone. The developer IPA needs Apple signing and provisioning. Windows remains at 1.0.48. Keep a separate copy for older versions before using Flow.
+          EOF
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.48
+          gh release create v1.0.49 *.apk *.ipa *.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title "RuForma Studio 1.0.49 · Android and iOS" --notes-file ../notes --latest
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.refresh == 'true' || steps.publish.outcome == 'success'
+        with:
+          ref: main
+      - name: Verify public IPA, refresh download metadata
+        if: steps.gate.outputs.refresh == 'true' || steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/latest" > release.json
+          jq -e '.tag_name=="v1.0.49"' release.json >/dev/null
+          gh release download v1.0.49 -p RuForma-Studio.ipa -p SHA256SUMS.txt
+          python3 site/verify_ipa.py
+          sed -i 's/1\.0\.48/1.0.49/g;s/>x64 ZIP[^<]*</>x64 ZIP · v1.0.48</' site/index.html
+          sed -i '/^\*\*New in 1\.0\.48/c\**Mobile 1.0.49** · Flow animation, Smart Bones, audio mixes and opt-in showcases. Windows remains on 1.0.48.' README.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add site/index.html site/source.json README.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh 1.0.49 mobile links and verified AltStore feed'
+            git push origin HEAD:main
+          fi
+          echo "Verified 1.0.49 public feed"

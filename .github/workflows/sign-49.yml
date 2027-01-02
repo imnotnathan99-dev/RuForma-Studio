@@ -4,14 +4,12 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/sign-49.yml']
-  schedule:
-    - cron: '8,23,38,53 * 2-8 1 *'
 permissions:
   contents: write
 concurrency: release-49
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || startsWith(github.event.schedule, '8,'))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
